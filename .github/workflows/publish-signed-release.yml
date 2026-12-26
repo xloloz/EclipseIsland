@@ -1,0 +1,40 @@
+name: Publish signed Eclipse Island release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version (for example 6.0.1)'
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate staged signed bundle
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          export BUNDLE="release-staging/EclipseIsland-Update-$VERSION.zip"
+          python - <<'PY'
+          import os, zipfile, json, hashlib, base64
+          v = os.environ['VERSION']
+          with zipfile.ZipFile(os.environ['BUNDLE']) as z:
+              m = json.loads(z.read('manifest.json'))
+              assert m['format'] == 'eclipse-update-v1'
+              assert m['version'] == v
+              assert m['filename'] == f'EclipseIsland-V{v}.zip'
+              data = z.read(m['filename'])
+              assert len(data) == m['size']
+              assert hashlib.sha256(data).hexdigest() == m['sha256']
+              assert base64.b64decode(z.read('manifest.sig'), validate=True)
+          PY
+      - name: Publish draft for review
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" "release-staging/EclipseIsland-Update-$VERSION.zip" --draft --title "Eclipse Island V$VERSION" --notes "Signed update package. Review and test before publishing."
