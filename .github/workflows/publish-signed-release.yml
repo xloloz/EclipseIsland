@@ -1,13 +1,19 @@
 name: Publish signed Eclipse Island release
 on:
+  push:
+    branches: [main]
+    paths: ['release-staging/EclipseIsland-V*.zip']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Installer version, e.g. 6.0.1'
+        description: 'Installer version, e.g. 6.0.3'
         required: true
         type: string
 permissions:
   contents: read
+concurrency:
+  group: eclipse-release
+  cancel-in-progress: false
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
@@ -15,32 +21,40 @@ jobs:
     permissions:
       contents: write
     env:
-      VERSION: ${{ inputs.version }}
+      REQUESTED_VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Validate input
+      - name: Select and validate installer
         shell: powershell
         run: |
-          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
-          if (!(Test-Path 'release-staging/Build-SignedRelease.ps1')) { throw 'Publisher script missing' }
-          if (!(Test-Path "release-staging/EclipseIsland-V$env:VERSION.zip")) {
-            if ($env:VERSION -ne '6.0.2') { throw 'Installer ZIP missing' }
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            $source = (Resolve-Path 'release-staging/EclipseIsland-V6.0.1.zip').Path
-            $target = Join-Path (Resolve-Path 'release-staging').Path 'EclipseIsland-V6.0.2.zip'
-            $stage = Join-Path $env:RUNNER_TEMP 'eclipse-602'
-            [IO.Compression.ZipFile]::ExtractToDirectory($source,$stage)
-            $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false
-            foreach ($name in @('AutoUpdate.ps1','FixVolumeAndColors.ps1','Island.lua','Setup.ps1','V6-CHANGES.txt')) {
-              $file = Join-Path $stage $name
-              $body = [IO.File]::ReadAllText($file)
-              if (!$body.Contains('6.0.1')) { throw "Expected version missing in $name" }
-              if ($name -eq 'V6-CHANGES.txt') { $body = "6.0.2 automatic update test (version-only build)`r`n" + $body }
-              else { $body = $body.Replace('6.0.1','6.0.2') }
-              [IO.File]::WriteAllText($file,$body,$utf8)
-            }
-            [IO.Compression.ZipFile]::CreateFromDirectory($stage,$target)
+          $ErrorActionPreference = 'Stop'
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $latest -notmatch '^v(\d+\.\d+\.\d+)$') { throw 'Cannot verify latest stable version' }
+          $current = [version]$Matches[1]
+          $version = $env:REQUESTED_VERSION
+          if (!$version) {
+            $candidates = @(Get-ChildItem release-staging -File | ForEach-Object {
+              if ($_.Name -match '^EclipseIsland-V(\d+\.\d+\.\d+)\.zip$') { [version]$Matches[1] }
+            } | Sort-Object -Descending)
+            if (!$candidates -or $candidates[0] -le $current) { throw 'No newer staged installer' }
+            $version = $candidates[0].ToString()
           }
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or [version]$version -le $current) { throw 'Version must exceed latest release' }
+          $zip = "release-staging/EclipseIsland-V$version.zip"
+          if (!(Test-Path $zip)) { throw 'Installer ZIP missing' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $stage = Join-Path $env:RUNNER_TEMP 'eclipse-validation'
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $zip).Path,$stage)
+          foreach ($name in @('Install.cmd','AutoUpdate.ps1','FixVolumeAndColors.ps1','Island.lua','Setup.ps1','UpdateProbe.txt')) {
+            if (!(Test-Path (Join-Path $stage $name))) { throw "Missing $name" }
+          }
+          Get-ChildItem $stage -Recurse -Filter *.ps1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw "PowerShell syntax error in $($_.Name): $errors" }
+          }
+          "VERSION=$version" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Sign package
         shell: powershell
         env:
@@ -57,10 +71,31 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
           }
-      - name: Create draft release
+      - name: Verify signed package
         shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$env:VERSION" "release-staging/EclipseIsland-Update-$env:VERSION.zip" "release-staging/EclipseIsland-V$env:VERSION-Trusted.zip" --draft --title "Eclipse Island V$env:VERSION" --notes "Review and test before publishing."
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $stage = Join-Path $env:RUNNER_TEMP 'eclipse-verify'
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path "release-staging/EclipseIsland-Update-$env:VERSION.zip").Path,$stage)
+          $bytes = [IO.File]::ReadAllBytes((Join-Path $stage 'manifest.json'))
+          $manifest = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+          if ($manifest.version -ne $env:VERSION -or $manifest.filename -ne "EclipseIsland-V$env:VERSION.zip") { throw 'Manifest mismatch' }
+          $payload = Join-Path $stage $manifest.filename
+          if ((Get-FileHash $payload -Algorithm SHA256).Hash -ne $manifest.sha256 -or (Get-Item $payload).Length -ne $manifest.size) { throw 'Payload integrity failure' }
+          $inner = Join-Path $stage 'inner'
+          [IO.Compression.ZipFile]::ExtractToDirectory($payload,$inner)
+          $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+          try {
+            $rsa.FromXmlString([IO.File]::ReadAllText((Join-Path $inner 'UpdatePublicKey.xml')))
+            $sig = [Convert]::FromBase64String([IO.File]::ReadAllText((Join-Path $stage 'manifest.sig')))
+            if (!$rsa.VerifyData($bytes,[Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'),$sig)) { throw 'Invalid signature' }
+          } finally { $rsa.Dispose() }
+      - name: Create and publish release
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release create "v$env:VERSION" "release-staging/EclipseIsland-Update-$env:VERSION.zip" "release-staging/EclipseIsland-V$env:VERSION-Trusted.zip" --draft --title "Eclipse Island V$env:VERSION" --notes "Automatically signed and package-validated release."
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          gh release edit "v$env:VERSION" --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing failed; draft retained' }
