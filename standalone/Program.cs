@@ -7,6 +7,10 @@ using Forms = System.Windows.Forms;
 internal static class Program {
  [System.Runtime.InteropServices.DllImport("user32.dll")]
  static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+ [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct LastInput { public uint size,tick; }
+ static bool Idle(){var i=new LastInput{size=8};return GetLastInputInfo(ref i)&&unchecked((uint)Environment.TickCount-i.tick)>=300000;}
+ static bool GameRunning(){foreach(var name in new[]{"VRChat","GTA5","GTA5_Enhanced","GTA6","FortniteClient-Win64-Shipping","r5apex","cs2","valorant-win64-shipping","Minecraft.Windows","javaw","eldenring","cod","Overwatch","RocketLeague","RobloxPlayerBeta"}){var processes=System.Diagnostics.Process.GetProcessesByName(name);try{if(processes.Length>0)return true;}finally{foreach(var p in processes)p.Dispose();}}return false;}
  static void Media(byte key) { keybd_event(key,0,0,UIntPtr.Zero); keybd_event(key,0,2,UIntPtr.Zero); }
  static void ApplyUpdate(string target,string parent){
   try{
@@ -164,12 +168,20 @@ internal static class Program {
   void Option(string key,string label){var box=new CheckBox{Content=label,Foreground=Brushes.White,IsChecked=Enabled(key),Margin=new Thickness(0,4,0,4)};box.Click+=(_,_)=>{prefs[key]=box.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};options.Children.Add(box);}
   Option("autoCheck","Automatically check for updates");
   Option("autoDownload","Automatically download updates");
+  Option("autoInstall","Automatically install when idle");
+  Option("pauseGaming","Defer updates while gaming");
+  bool gameRunning=false,gameScanBusy=false;
+  var gameStatus=new TextBlock{Foreground=Brushes.Silver,Text="Game detection starting…",Margin=new Thickness(0,6,0,6)};
+  var gameTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
+  gameTimer.Tick+=async (_,_)=>{if(gameScanBusy)return;gameScanBusy=true;try{gameRunning=await System.Threading.Tasks.Task.Run(GameRunning);gameStatus.Text=gameRunning?"Supported game detected":"No supported game detected";}catch{gameRunning=true;gameStatus.Text="Game detection unavailable";}finally{gameScanBusy=false;}};
+  gameTimer.Start();window.Closed+=(_,_)=>gameTimer.Stop();
   var downloadButton=new Button{Content="Download update",Visibility=Visibility.Collapsed};Round(downloadButton);downloadButton.Width=190;settingsPage.Children.Add(downloadButton);
   string? readyPath=null;string? readyHash=null;
-  installButton.Click+=async (_,_)=>{try{if(readyPath==null||readyHash==null)return;using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var target=Environment.ProcessPath??throw new InvalidOperationException();var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}};
+  bool installing=false;
+  installButton.Click+=async (_,_)=>{if(installing)return;installing=true;try{if(readyPath==null||readyHash==null)return;using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var target=Environment.ProcessPath??throw new InvalidOperationException();var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}finally{installing=false;}};
   bool checkingUpdate=false;
   async System.Threading.Tasks.Task CheckUpdate(bool manualDownload=false){
-   if(checkingUpdate)return;checkingUpdate=true;updateButton.IsEnabled=false;updateStatus.Text="Checking signed beta releases…";
+   if(checkingUpdate||installing||readyPath!=null)return;if(Enabled("pauseGaming")&&await System.Threading.Tasks.Task.Run(GameRunning)){updateStatus.Text="Updates deferred while gaming.";return;}if(checkingUpdate||installing||readyPath!=null)return;checkingUpdate=true;updateButton.IsEnabled=false;updateStatus.Text="Checking signed beta releases…";
    try{
     using var keyStream=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("Eclipse.UpdatePublicKey.xml")??throw new InvalidOperationException("Publisher key unavailable");
     using var reader=new System.IO.StreamReader(keyStream);using var rsa=System.Security.Cryptography.RSA.Create();rsa.FromXmlString(await reader.ReadToEndAsync());
@@ -214,10 +226,14 @@ internal static class Program {
   updateButton.Click+=async (_,_)=>await CheckUpdate();downloadButton.Click+=async (_,_)=>await CheckUpdate(true);
   var updateTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromHours(6)};updateTimer.Tick+=async (_,_)=>{if(Enabled("autoCheck"))await CheckUpdate();};updateTimer.Start();
   window.Closed+=(_,_)=>updateTimer.Stop();
+  var autoInstallTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(30)};
+  autoInstallTimer.Tick+=async (_,_)=>{if(!Enabled("autoInstall")||readyPath==null||checkingUpdate||installing||!Idle())return;try{if(await System.Threading.Tasks.Task.Run(GameRunning)||!Idle()||!Enabled("autoInstall"))return;installButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}catch{}};
+  if(!Array.Exists(args,a=>a=="--smoke-test"))autoInstallTimer.Start();
+  window.Closed+=(_,_)=>autoInstallTimer.Stop();
   if(!Array.Exists(args,a=>a=="--smoke-test")){var initialCheck=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};initialCheck.Tick+=async (_,_)=>{initialCheck.Stop();if(Enabled("autoCheck"))await CheckUpdate();};initialCheck.Start();window.Closed+=(_,_)=>initialCheck.Stop();}
   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(hide);actions.Children.Add(exit);settingsPage.Children.Add(actions);hide.Width=110;exit.Width=110;
   var updateSection=new StackPanel();while(settingsPage.Children.Count>1){var child=settingsPage.Children[1];settingsPage.Children.RemoveAt(1);updateSection.Children.Add(child);}updateSection.Children.Remove(actions);updateSection.Children.Insert(0,options);
-  var generalSection=new StackPanel();generalSection.Children.Add(actions);var categories=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};foreach(var name in new[]{"General","Updates"}){var b=new Button{Content=name,Margin=new Thickness(4)};Round(b);b.Width=100;b.Click+=(_,_)=>{generalSection.Visibility=name=="General"?Visibility.Visible:Visibility.Collapsed;updateSection.Visibility=name=="Updates"?Visibility.Visible:Visibility.Collapsed;};categories.Children.Add(b);}settingsPage.Children.Add(categories);var settingsBody=new StackPanel();settingsBody.Children.Add(generalSection);settingsBody.Children.Add(updateSection);generalSection.Visibility=Visibility.Collapsed;settingsPage.Children.Add(new ScrollViewer{Content=settingsBody,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+  var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(actions);var categories=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};foreach(var name in new[]{"General","Updates"}){var b=new Button{Content=name,Margin=new Thickness(4)};Round(b);b.Width=100;b.Click+=(_,_)=>{generalSection.Visibility=name=="General"?Visibility.Visible:Visibility.Collapsed;updateSection.Visibility=name=="Updates"?Visibility.Visible:Visibility.Collapsed;};categories.Children.Add(b);}settingsPage.Children.Add(categories);var settingsBody=new StackPanel();settingsBody.Children.Add(generalSection);settingsBody.Children.Add(updateSection);generalSection.Visibility=Visibility.Collapsed;settingsPage.Children.Add(new ScrollViewer{Content=settingsBody,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
   var widgetsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(12,4,12,8)};
   var clockLabel=new TextBlock{Foreground=Brushes.White,FontSize=26,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(clockLabel);
   var dateLabel=new TextBlock{Foreground=Brushes.Silver,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(dateLabel);var calendar=new StackPanel{Width=350,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,8,0,0)};
