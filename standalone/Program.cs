@@ -16,7 +16,7 @@ internal static class Program {
   var area=SystemParameters.WorkArea;
   window.Left=area.Left+(area.Width-window.Width)/2; window.Top=area.Top+8;
   var panel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center };
-  panel.Children.Add(new TextBlock { Text="Eclipse Island  •  Alpha 3.6", Foreground=Brushes.White, FontSize=15, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(12) });
+  panel.Children.Add(new TextBlock { Text="Eclipse Island  •  Alpha 3.7", Foreground=Brushes.White, FontSize=15, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(12) });
   var hide=new Button { Content="Hide", Margin=new Thickness(5), Padding=new Thickness(8) };
   var exit=new Button { Content="Exit", Margin=new Thickness(5), Padding=new Thickness(8) };
   var bars=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Center };
@@ -32,6 +32,7 @@ internal static class Program {
   var volume=new Slider { Minimum=0,Maximum=100,Width=220,Margin=new Thickness(8),Foreground=new SolidColorBrush(Color.FromRgb(30,215,96)),IsMoveToPointEnabled=true };
   var volumeText=new TextBlock { Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Text="Volume" };
   var volumeRow=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center };volumeRow.Children.Add(volume);volumeRow.Children.Add(volumeText);
+  using var bridge=new SpotifyBridge();
   bool syncing=false;
   void SpotifySessions(Action<AudioSessionControl> action) {
    foreach(var endpoint in devices.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active)) {
@@ -47,11 +48,11 @@ internal static class Program {
    }
   }
   volumeText.Text="Spotify";
-  volume.ValueChanged+=(_,_)=>{if(syncing)return;try{int count=0;SpotifySessions(s=>{s.SimpleAudioVolume.Volume=(float)(volume.Value/100);count++;});volumeText.Text=count>0?$"{volume.Value:0}%":"Open Spotify";}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
+  volume.ValueChanged+=(_,_)=>{if(syncing)return;try{if(bridge.Set(volume.Value/100)){volumeText.Text=$"{volume.Value:0}%";return;}int count=0;SpotifySessions(s=>{s.SimpleAudioVolume.Volume=(float)(volume.Value/100);count++;});volumeText.Text=count>0?$"{volume.Value:0}%":"Open Spotify";}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
   volume.PreviewMouseWheel+=(_,e)=>{volume.Value=Math.Clamp(volume.Value+(e.Delta>0?2:-2),0,100);e.Handled=true;};
   var audioTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(100) };
   double level=0;int tick=0;
-  audioTimer.Tick+=(_,_)=>{try{double peak=0;float actual=0;int count=0;SpotifySessions(s=>{peak=Math.Max(peak,s.AudioMeterInformation.MasterPeakValue);actual=s.SimpleAudioVolume.Volume;count++;});level=level*.65+peak*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));volume.IsEnabled=count>0;if(count==0)volumeText.Text="Open Spotify";else if(tick%5==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
+  audioTimer.Tick+=(_,_)=>{try{double peak=0;float actual=0;int count=0;SpotifySessions(s=>{peak=Math.Max(peak,s.AudioMeterInformation.MasterPeakValue);actual=s.SimpleAudioVolume.Volume;count++;});level=level*.65+peak*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));bool linked=bridge.Read(out double spotifyVolume);if(linked)actual=(float)spotifyVolume;volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(tick%5==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
   audioTimer.Start();
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Center }; content.Children.Add(panel); content.Children.Add(mediaPanel); content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;
