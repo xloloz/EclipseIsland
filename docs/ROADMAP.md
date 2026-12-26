@@ -34,3 +34,19 @@ Never publish a version-only build as a feature release. Stage a complete instal
 - Provide a dedicated Hardware & Performance settings section with detected specifications and unavailable sensor indicators.
 - No telemetry, mandatory external utilities, BIOS changes, overclocking or unsafe system tweaks.
 - Test on low-end, integrated-GPU and high-end systems before stable distribution. Depends on Alpha 8.4 settings and automation validation.
+
+
+## Expanded standalone feature plan
+- Display: edge snapping, per-monitor positions, disconnected-monitor recovery, mixed-DPI tests.
+- Smart Island: configurable context priority for music, games, downloads, hardware warnings and idle clock; never fabricate unavailable readings.
+- PC Health: CPU/GPU/RAM/VRAM and storage health, temperature alerts with supported sensors, optional FPS provider.
+- Audio: opt-in per-application mixer, preserve Spotify-only main volume; no Discord bot or activity integration.
+- Downloads: supported provider adapters, show unavailable when no API exists.
+- Notifications: local opt-in Windows notification history with privacy controls.
+- Appearance: themes, opacity, borders, fonts, animation speeds and visualizer options.
+- Shortcuts: configurable global hotkeys with conflict handling; no promise of exclusive-fullscreen overlays.
+- File tray: local drag-and-drop references, no automatic file deletion or uploads.
+- Network: throughput, configurable latency checks and connection alerts.
+- Self-repair: signed component validation, safe dependency diagnostics and rollback; no unsigned automatic installers.
+- Settings backup: versioned local export/import with validation, exclude secrets and machine-specific paths by default.
+- All modules individually configurable, adaptive resource budgets, no telemetry by default. Gate signed beta publication on build and smoke tests; validate real hardware and rollback before stable release.
