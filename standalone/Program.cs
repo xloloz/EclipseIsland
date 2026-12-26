@@ -36,9 +36,11 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
+  if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
-  if(Array.Exists(args,a=>a=="--startup"))System.Threading.Thread.Sleep(10000);
+  int startupDelay=10;try{using var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\EclipseIsland");startupDelay=Math.Clamp((int)(k?.GetValue("StartupDelay")??10),0,60);}catch{}
+  if(Array.Exists(args,a=>a=="--startup"))System.Threading.Thread.Sleep(startupDelay*1000);
   var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
   var window = new Window { Title="Eclipse Island Alpha", Width=540, Height=410, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
   var area=SystemParameters.WorkArea;
@@ -286,10 +288,17 @@ internal static class Program {
   var startupToggle=new CheckBox{Content="Start Eclipse with Windows",Foreground=Brushes.White,IsChecked=StartupEnabled(),Margin=new Thickness(0,8,0,4)};
   generalSection.Children.Add(startupToggle);generalSection.Children.Add(startupStatus);
   bool changingStartup=false;
-  void ChangeStartup(bool enable){if(changingStartup)return;changingStartup=true;try{using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(startupKey);if(key==null)throw new InvalidOperationException();if(enable){if(string.IsNullOrWhiteSpace(Environment.ProcessPath))throw new InvalidOperationException();key.SetValue(startupName,StartupCommand(),Microsoft.Win32.RegistryValueKind.String);}else key.DeleteValue(startupName,false);startupStatus.Text=enable?"Starts 10 seconds after Windows sign-in.":"Automatic startup disabled.";}catch{startupStatus.Text="Could not change Windows startup registration.";}finally{startupToggle.IsChecked=StartupEnabled();changingStartup=false;}}
+  void ChangeStartup(bool enable){if(changingStartup)return;changingStartup=true;try{using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(startupKey);if(key==null)throw new InvalidOperationException();if(enable){if(string.IsNullOrWhiteSpace(Environment.ProcessPath))throw new InvalidOperationException();key.SetValue(startupName,StartupCommand(),Microsoft.Win32.RegistryValueKind.String);}else key.DeleteValue(startupName,false);startupStatus.Text=enable?$"Starts after a {startupDelay}-second launch delay.":"Automatic startup disabled.";}catch{startupStatus.Text="Could not change Windows startup registration.";}finally{startupToggle.IsChecked=StartupEnabled();changingStartup=false;}}
   startupToggle.Checked+=(_,_)=>ChangeStartup(true);startupToggle.Unchecked+=(_,_)=>ChangeStartup(false);
-  startupStatus.Text=StartupEnabled()?"Starts 10 seconds after Windows sign-in.":"Automatic startup disabled.";
+  startupStatus.Text=StartupEnabled()?$"Starts after a {startupDelay}-second launch delay.":"Automatic startup disabled.";
 
+  generalSection.Children.Add(new TextBlock{Text="Startup delay (seconds)",Foreground=Brushes.Silver,Margin=new Thickness(0,8,0,4)});
+  var delayPicker=new ComboBox{ItemsSource=new[]{0,5,10,15,30,60},SelectedItem=startupDelay,Width=100,HorizontalAlignment=HorizontalAlignment.Left};
+  generalSection.Children.Add(delayPicker);delayPicker.SelectionChanged+=(_,_)=>{if(delayPicker.SelectedItem is int seconds){try{using var k=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\EclipseIsland");k.SetValue("StartupDelay",seconds,Microsoft.Win32.RegistryValueKind.DWord);startupDelay=seconds;if(StartupEnabled())startupStatus.Text=$"Starts after a {seconds}-second launch delay.";}catch{startupStatus.Text="Could not save startup delay.";}}};
+  var crashToggle=new CheckBox{Content="Recover from unexpected UI errors",Foreground=Brushes.White,Margin=new Thickness(0,8,0,4),IsChecked=prefs.TryGetValue("crashRecovery",out bool recover)&&recover};
+  generalSection.Children.Add(crashToggle);crashToggle.Checked+=(_,_)=>{prefs["crashRecovery"]=true;SavePrefs();};crashToggle.Unchecked+=(_,_)=>{prefs["crashRecovery"]=false;SavePrefs();};
+  bool recoveryRequested=false;
+  app.DispatcherUnhandledException+=(_,e)=>{if(recoveryRequested||!prefs.TryGetValue("crashRecovery",out bool enabled)||!enabled||Array.Exists(args,a=>a=="--smoke-test"||a=="--recovered"||a=="--update-health"))return;try{var marker=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"last-recovery.txt");if(System.IO.File.Exists(marker)&&DateTime.UtcNow-System.IO.File.GetLastWriteTimeUtc(marker)<TimeSpan.FromMinutes(10))return;System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(marker)!);System.IO.File.WriteAllText(marker,DateTime.UtcNow.ToString("O"));var exe=Environment.ProcessPath;if(exe==null)return;var launch=new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false};launch.ArgumentList.Add("--recovered");launch.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(launch);recoveryRequested=true;e.Handled=true;app.Shutdown(1);}catch{}};
   var settingsBody=new Grid();settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(112)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
   var categories=new StackPanel{Margin=new Thickness(0,0,8,0)};
   var pages=new (string name,StackPanel panel)[]{("General",generalSection),("Appearance",appearance),("Performance",hardware),("Intelligence",intelligence),("Modules",modules),("Automation",automation),("Permissions",compatibility),("Updates",updateSection),("Recovery",recovery)};
