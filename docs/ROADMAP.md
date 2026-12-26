@@ -99,3 +99,11 @@ Reference: https://notchpixel.com/ (public feature descriptions only; original E
 - CPU temperature and game FPS/frame time stay explicitly unavailable until a supported measured provider is implemented; do not substitute UI animation rates or ACPI thermal zones.
 - Windows acceptance pending: compare CPU/RAM to Task Manager; verify graph gaps and safe mode; scroll the full settings and Control Center panes; validate Spotify seek/volume, gaming responsiveness and idle resource measurements.
 - Do not publish to the automatic beta feed until the build and smoke test pass and manual Windows regression is accepted. Cloudflare and hosted owner authentication remain deferred.
+
+
+## Alpha 8.11 — optional local telemetry adapters
+- Read a user-selected PresentMon CSV using the documented MsBetweenPresents column. Show recent average presented FPS, mean interval and P95 interval for an exact process name and its dominant swap chain; this is not guaranteed displayed FPS or monitor refresh rate.
+- Read a user-selected HWiNFO sensor CSV and require explicit selection of a Celsius-labelled sensor column, without guessing CPU sensor identity.
+- Read only while the hardware page is visible, less frequently during gaming; pause in safe mode and mark stale captures. Local fixed drives only, bounded tail reads, no automatic collector install or network upload.
+- Tested parser scenarios are part of smoke test; manually verify with live captures, multi-game capture, stopped log, and reconnect behavior on Windows before publishing. Existing signed automatic update channel is unchanged.
+- PresentMon column documentation: https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md

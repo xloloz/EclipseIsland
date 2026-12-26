@@ -37,7 +37,7 @@ internal static class Program {
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
-  if(Array.Exists(args,a=>a=="--smoke-test"))SystemTelemetry.SelfTest();
+  if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   int startupDelay=10;try{using var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\EclipseIsland");startupDelay=Math.Clamp((int)(k?.GetValue("StartupDelay")??10),0,60);}catch{}
@@ -199,8 +199,7 @@ internal static class Program {
   var ramCard=new TelemetryCard("System memory",Color.FromRgb(141,220,173));
   hardware.Children.Add(cpuCard);hardware.Children.Add(ramCard);hardware.Children.Add(performance);
   bool resourcePressure=false,batteryReduced=false;
-  var sensorAvailability=new TextBlock{Text="CPU temperature and game FPS / frame times: no supported provider connected. Not estimated.",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,8)};
-  hardware.Children.Add(sensorAvailability);
+
   int profile=1;bool scanned=false;ulong memoryBytes=0;
   var specs=new TextBlock{Foreground=Brushes.Silver,Text="Scanning local hardware…",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
   hardware.Children.Add(specs);
@@ -456,6 +455,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   int stabilityStage=0;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
+  hardware.Children.Insert(3,new CaptureTelemetryPanel(()=>manualSafeMode,()=>Enabled("gamingReduction")&&gameRunning));
   var gpuStatus=new TextBlock{Text="GPU temperature: not checked",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};hardware.Children.Add(new Border{CornerRadius=new CornerRadius(12),Background=new SolidColorBrush(Color.FromRgb(32,32,40)),Padding=new Thickness(12),Margin=new Thickness(0,8,0,8),Child=gpuStatus});
   if(!prefs.ContainsKey("liveGpu"))prefs["liveGpu"]=false;
   Option("liveGpu","Live NVIDIA GPU monitoring",hardware);
