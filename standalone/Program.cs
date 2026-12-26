@@ -156,10 +156,19 @@ internal static class Program {
   var installButton=new Button{Content="Install and restart",Height=30,Visibility=Visibility.Collapsed};Round(installButton);installButton.Width=190;
   var updateProgress=new ProgressBar{Height=6,Minimum=0,Maximum=100,Visibility=Visibility.Collapsed,Margin=new Thickness(0,4,0,4)};
   settingsPage.Children.Add(new TextBlock{Text="Installed version: "+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version,Foreground=Brushes.Silver,FontSize=12,Margin=new Thickness(0,0,0,5)});settingsPage.Children.Add(updateStatus);settingsPage.Children.Add(updateButton);settingsPage.Children.Add(updateProgress);settingsPage.Children.Add(installButton);
+  var prefPath=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","settings.json");
+  var prefs=new System.Collections.Generic.Dictionary<string,bool>();
+  try{prefs=System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string,bool>>(System.IO.File.ReadAllText(prefPath))??prefs;}catch{}
+  bool Enabled(string key)=>!prefs.TryGetValue(key,out bool value)||value;
+  var options=new StackPanel();
+  void Option(string key,string label){var box=new CheckBox{Content=label,Foreground=Brushes.White,IsChecked=Enabled(key),Margin=new Thickness(0,4,0,4)};box.Click+=(_,_)=>{prefs[key]=box.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};options.Children.Add(box);}
+  Option("autoCheck","Automatically check for updates");
+  Option("autoDownload","Automatically download updates");
+  var downloadButton=new Button{Content="Download update",Visibility=Visibility.Collapsed};Round(downloadButton);downloadButton.Width=190;settingsPage.Children.Add(downloadButton);
   string? readyPath=null;string? readyHash=null;
   installButton.Click+=async (_,_)=>{try{if(readyPath==null||readyHash==null)return;using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var target=Environment.ProcessPath??throw new InvalidOperationException();var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}};
   bool checkingUpdate=false;
-  async System.Threading.Tasks.Task CheckUpdate(){
+  async System.Threading.Tasks.Task CheckUpdate(bool manualDownload=false){
    if(checkingUpdate)return;checkingUpdate=true;updateButton.IsEnabled=false;updateStatus.Text="Checking signed beta releases…";
    try{
     using var keyStream=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("Eclipse.UpdatePublicKey.xml")??throw new InvalidOperationException("Publisher key unavailable");
@@ -180,6 +189,8 @@ internal static class Program {
      newest=version;downloadUrl=url+"EclipseIsland.exe";expectedHash=m.GetProperty("sha256").GetString();expectedSize=m.GetProperty("size").GetInt64();
     }
     if(newest==null){updateStatus.Text="No newer beta found.";return;}
+    if(!manualDownload&&!Enabled("autoDownload")){updateStatus.Text="Signed update "+newest+" available";downloadButton.Visibility=Visibility.Visible;return;}
+    downloadButton.Visibility=Visibility.Collapsed;
     if(expectedSize>500_000_000||downloadUrl==null||expectedHash==null)throw new InvalidOperationException("Invalid download");
     var target=Environment.ProcessPath??throw new InvalidOperationException();
     var pending=target+".pending.exe";var partial=pending+".part";
@@ -200,11 +211,13 @@ internal static class Program {
     updateStatus.Text="Verified update "+newest+" ready";installButton.Visibility=Visibility.Visible;
    }catch(Exception){updateStatus.Text="Update check unavailable or verification failed.";}finally{checkingUpdate=false;updateButton.IsEnabled=true;}
   }
-  updateButton.Click+=async (_,_)=>await CheckUpdate();
-  var updateTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromHours(6)};updateTimer.Tick+=async (_,_)=>await CheckUpdate();updateTimer.Start();
+  updateButton.Click+=async (_,_)=>await CheckUpdate();downloadButton.Click+=async (_,_)=>await CheckUpdate(true);
+  var updateTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromHours(6)};updateTimer.Tick+=async (_,_)=>{if(Enabled("autoCheck"))await CheckUpdate();};updateTimer.Start();
   window.Closed+=(_,_)=>updateTimer.Stop();
-  if(!Array.Exists(args,a=>a=="--smoke-test")){var initialCheck=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};initialCheck.Tick+=async (_,_)=>{initialCheck.Stop();await CheckUpdate();};initialCheck.Start();window.Closed+=(_,_)=>initialCheck.Stop();}
+  if(!Array.Exists(args,a=>a=="--smoke-test")){var initialCheck=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};initialCheck.Tick+=async (_,_)=>{initialCheck.Stop();if(Enabled("autoCheck"))await CheckUpdate();};initialCheck.Start();window.Closed+=(_,_)=>initialCheck.Stop();}
   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(hide);actions.Children.Add(exit);settingsPage.Children.Add(actions);hide.Width=110;exit.Width=110;
+  var updateSection=new StackPanel();while(settingsPage.Children.Count>1){var child=settingsPage.Children[1];settingsPage.Children.RemoveAt(1);updateSection.Children.Add(child);}updateSection.Children.Remove(actions);updateSection.Children.Insert(0,options);
+  var generalSection=new StackPanel();generalSection.Children.Add(actions);var categories=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};foreach(var name in new[]{"General","Updates"}){var b=new Button{Content=name,Margin=new Thickness(4)};Round(b);b.Width=100;b.Click+=(_,_)=>{generalSection.Visibility=name=="General"?Visibility.Visible:Visibility.Collapsed;updateSection.Visibility=name=="Updates"?Visibility.Visible:Visibility.Collapsed;};categories.Children.Add(b);}settingsPage.Children.Add(categories);var settingsBody=new StackPanel();settingsBody.Children.Add(generalSection);settingsBody.Children.Add(updateSection);generalSection.Visibility=Visibility.Collapsed;settingsPage.Children.Add(new ScrollViewer{Content=settingsBody,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
   var widgetsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(12,4,12,8)};
   var clockLabel=new TextBlock{Foreground=Brushes.White,FontSize=26,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(clockLabel);
   var dateLabel=new TextBlock{Foreground=Brushes.Silver,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(dateLabel);var calendar=new StackPanel{Width=350,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,8,0,0)};
@@ -233,7 +246,7 @@ internal static class Program {
   var glass=new LinearGradientBrush(Color.FromRgb(9,9,12),Color.FromRgb(14,14,18),90);bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[1].Color=Color.FromRgb((byte)(a.R/6),(byte)(a.G/6),(byte)(a.B/6));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   bool isExpanded=false;
-  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:300;bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:390;bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
   EventHandler render=(_,_)=>{
