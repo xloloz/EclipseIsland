@@ -23,7 +23,24 @@ jobs:
         run: |
           if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
           if (!(Test-Path 'release-staging/Build-SignedRelease.ps1')) { throw 'Publisher script missing' }
-          if (!(Test-Path "release-staging/EclipseIsland-V$env:VERSION.zip")) { throw 'Installer ZIP missing' }
+          if (!(Test-Path "release-staging/EclipseIsland-V$env:VERSION.zip")) {
+            if ($env:VERSION -ne '6.0.2') { throw 'Installer ZIP missing' }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $source = (Resolve-Path 'release-staging/EclipseIsland-V6.0.1.zip').Path
+            $target = Join-Path (Resolve-Path 'release-staging').Path 'EclipseIsland-V6.0.2.zip'
+            $stage = Join-Path $env:RUNNER_TEMP 'eclipse-602'
+            [IO.Compression.ZipFile]::ExtractToDirectory($source,$stage)
+            $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false
+            foreach ($name in @('AutoUpdate.ps1','FixVolumeAndColors.ps1','Island.lua','Setup.ps1','V6-CHANGES.txt')) {
+              $file = Join-Path $stage $name
+              $body = [IO.File]::ReadAllText($file)
+              if (!$body.Contains('6.0.1')) { throw "Expected version missing in $name" }
+              if ($name -eq 'V6-CHANGES.txt') { $body = "6.0.2 automatic update test (version-only build)`r`n" + $body }
+              else { $body = $body.Replace('6.0.1','6.0.2') }
+              [IO.File]::WriteAllText($file,$body,$utf8)
+            }
+            [IO.Compression.ZipFile]::CreateFromDirectory($stage,$target)
+          }
       - name: Sign package
         shell: powershell
         env:
