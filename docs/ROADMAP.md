@@ -25,3 +25,12 @@ Prototype independent Windows application with tray exit, startup controls, nati
 
 ## Release gates
 Never publish a version-only build as a feature release. Stage a complete installer ZIP, validate scripts and package, test on Windows, and retain signing verification. Automatic publishing is triggered by staged installer ZIP commits. Do not commit private keys.
+
+
+## Alpha 8.5 — Smart PC Scanner
+- Scan CPU, GPU, RAM, VRAM, storage, Windows, display and power capabilities locally on first launch; offer manual rescan.
+- Default to automatic selection of Lightweight, Balanced or Performance profiles; allow persistent manual overrides.
+- Adapt Eclipse animation frame rate, visual effects and polling frequency to hardware and runtime resource pressure, with hysteresis.
+- Provide a dedicated Hardware & Performance settings section with detected specifications and unavailable sensor indicators.
+- No telemetry, mandatory external utilities, BIOS changes, overclocking or unsafe system tweaks.
+- Test on low-end, integrated-GPU and high-end systems before stable distribution. Depends on Alpha 8.4 settings and automation validation.
