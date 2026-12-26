@@ -359,8 +359,8 @@ internal static class Program {
   var celsius=new CheckBox{Content="Use Celsius",Foreground=Brushes.White,IsChecked=Enabled("weatherC")};locationPage.Children.Add(celsius);celsius.Click+=(_,_)=>{prefs["weatherC"]=celsius.IsChecked==true;SavePrefs();};
   weatherButton.Click+=async (_,_)=>await RefreshWeather();
   locationPage.Children.Add(new TextBlock{Text="Weather lookup shares the selected city and its approximate coordinates with Open-Meteo.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
-  var darkScrollStyle=(Style)app.Resources[typeof(ScrollBar)];
-  void ApplyDarkScroll(DependencyObject parent){for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is ScrollBar bar&&bar.Orientation==Orientation.Vertical)bar.Style=darkScrollStyle;ApplyDarkScroll(child);}}
+  var darkScrollStyle=(Style)app.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)];
+  void ApplyDarkScroll(DependencyObject parent){for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is System.Windows.Controls.Primitives.ScrollBar bar&&bar.Orientation==Orientation.Vertical)bar.Style=darkScrollStyle;ApplyDarkScroll(child);}}
   var settingsBody=new Grid();settingsBody.Loaded+=(_,_)=>ApplyDarkScroll(settingsBody);
 settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
   var categories=new StackPanel{Margin=new Thickness(0,0,8,0)};
