@@ -47,19 +47,25 @@ jobs:
           name: EclipseIsland-6.1.0-alpha-win-x64
           path: alpha-output/
   publish-beta:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/standalone-alpha'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Alpha 8.2: publish signed updater test'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: ${{ inputs.beta_version }}
+      BETA_VERSION: '6.1.8.2'
+      GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: EclipseIsland-6.1.0-alpha-win-x64
           path: beta-output
+      - name: Verify executable version
+        shell: pwsh
+        run: |
+          $v = (Get-Item beta-output/EclipseIsland.exe).VersionInfo.FileVersion
+          if ($v -ne $env:BETA_VERSION) { throw "Version mismatch: $v" }
       - name: Sign beta executable manifest
         shell: powershell
         env:
