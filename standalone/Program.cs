@@ -218,7 +218,9 @@ internal static class Program {
   Option("visualizer","Music visualizer",appearance);if(!prefs.ContainsKey("skiaExperimental"))prefs["skiaExperimental"]=false;Option("skiaExperimental","Experimental Skia graphics",appearance);
   Option("autoCheck","Automatically check for updates");
   Option("autoDownload","Automatically download updates");
-  Option("autoInstall","Automatically install when idle");
+  Option("autoInstall","Automatically install updates");
+  if(!prefs.ContainsKey("instantInstall"))prefs["instantInstall"]=true;
+  Option("instantInstall","Install as soon as verified (unless gaming)");
   Option("pauseGaming","Defer updates while gaming");
   bool gameRunning=false,gameScanBusy=false;
   var gameStatus=new TextBlock{Foreground=Brushes.Silver,Text="Game detection starting…",Margin=new Thickness(0,6,0,6)};
@@ -274,13 +276,13 @@ internal static class Program {
    }catch(Exception){updateStatus.Text="Update check unavailable or verification failed.";}finally{checkingUpdate=false;updateButton.IsEnabled=true;}
   }
   updateButton.Click+=async (_,_)=>await CheckUpdate();downloadButton.Click+=async (_,_)=>await CheckUpdate(true);
-  var updateTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromHours(6)};updateTimer.Tick+=async (_,_)=>{if(Enabled("autoCheck"))await CheckUpdate();};updateTimer.Start();
+  var updateTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(5)};updateTimer.Tick+=async (_,_)=>{if(Enabled("autoCheck"))await CheckUpdate();};updateTimer.Start();
   window.Closed+=(_,_)=>updateTimer.Stop();
-  var autoInstallTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(30)};
-  autoInstallTimer.Tick+=async (_,_)=>{if(!Enabled("autoInstall")||readyPath==null||checkingUpdate||installing||!Idle())return;try{if(await System.Threading.Tasks.Task.Run(GameRunning)||!Idle()||!Enabled("autoInstall"))return;installButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}catch{}};
+  var autoInstallTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
+  autoInstallTimer.Tick+=async (_,_)=>{if(!Enabled("autoInstall")||readyPath==null||checkingUpdate||installing||(!Enabled("instantInstall")&&!Idle()))return;try{if(await System.Threading.Tasks.Task.Run(GameRunning)||(!Enabled("instantInstall")&&!Idle())||!Enabled("autoInstall"))return;installButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}catch{}};
   if(!Array.Exists(args,a=>a=="--smoke-test"))autoInstallTimer.Start();
   window.Closed+=(_,_)=>autoInstallTimer.Stop();
-  if(!Array.Exists(args,a=>a=="--smoke-test")){var initialCheck=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};initialCheck.Tick+=async (_,_)=>{initialCheck.Stop();if(Enabled("autoCheck"))await CheckUpdate();};initialCheck.Start();window.Closed+=(_,_)=>initialCheck.Stop();}
+  if(!Array.Exists(args,a=>a=="--smoke-test")){var initialCheck=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};initialCheck.Tick+=async (_,_)=>{initialCheck.Stop();if(Enabled("autoCheck"))await CheckUpdate();};initialCheck.Start();window.Closed+=(_,_)=>initialCheck.Stop();}
   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(hide);actions.Children.Add(exit);settingsPage.Children.Add(actions);hide.Width=110;exit.Width=110;
   var updateSection=new StackPanel();while(settingsPage.Children.Count>1){var child=settingsPage.Children[1];settingsPage.Children.RemoveAt(1);updateSection.Children.Add(child);}updateSection.Children.Remove(actions);updateSection.Children.Insert(0,options);
   var intelligence=new StackPanel{Visibility=Visibility.Collapsed};
