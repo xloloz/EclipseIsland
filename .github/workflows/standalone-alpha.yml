@@ -47,7 +47,7 @@ jobs:
           name: EclipseIsland-6.1.0-alpha-win-x64
           path: alpha-output/
   publish-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Alpha 8.2: publish signed updater test'
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Alpha 8.2: retry signed beta publishing' }}
     needs: test
     runs-on: windows-latest
     permissions:
