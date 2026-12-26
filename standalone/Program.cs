@@ -16,7 +16,7 @@ internal static class Program {
   var area=SystemParameters.WorkArea;
   window.Left=area.Left+(area.Width-window.Width)/2; window.Top=area.Top+8;
   var panel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center };
-  panel.Children.Add(new TextBlock { Text="Eclipse Island  •  Alpha 3.1", Foreground=Brushes.White, FontSize=15, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(12) });
+  panel.Children.Add(new TextBlock { Text="Eclipse Island  •  Alpha 3.2", Foreground=Brushes.White, FontSize=15, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(12) });
   var hide=new Button { Content="Hide", Margin=new Thickness(5), Padding=new Thickness(8) };
   var exit=new Button { Content="Exit", Margin=new Thickness(5), Padding=new Thickness(8) };
   var bars=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Center };
@@ -33,10 +33,12 @@ internal static class Program {
   var volumeText=new TextBlock { Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Text="Volume" };
   var volumeRow=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center };volumeRow.Children.Add(volume);volumeRow.Children.Add(volumeText);
   bool syncing=false;
-  volume.ValueChanged+=(_,_)=>{if(syncing)return;try{using var d=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);d.AudioEndpointVolume.MasterVolumeLevelScalar=(float)(volume.Value/100);}catch{}};
+  volume.ValueChanged+=(_,_)=>{if(syncing)return;try{using var d=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Console);d.AudioEndpointVolume.MasterVolumeLevelScalar=(float)(volume.Value/100);volumeText.Text=$"{volume.Value:0}%";}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
+  volume.PreviewMouseLeftButtonDown+=(_,e)=>{var pos=e.GetPosition(volume);volume.Value=Math.Clamp(pos.X/Math.Max(1,volume.ActualWidth)*100,0,100);};
+  volume.PreviewMouseWheel+=(_,e)=>{volume.Value=Math.Clamp(volume.Value+(e.Delta>0?2:-2),0,100);e.Handled=true;};
   var audioTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(80) };
   double level=0; int tick=0;
-  audioTimer.Tick+=(_,_)=>{try{using var d=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);level=level*.65+d.AudioMeterInformation.MasterPeakValue*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));if(tick%6==0&&!volume.IsMouseCaptureWithin){syncing=true;try{volume.Value=d.AudioEndpointVolume.MasterVolumeLevelScalar*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch{foreach(var bar in meters)bar.Height=3;}};
+  audioTimer.Tick+=(_,_)=>{try{using var d=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Console);level=level*.65+d.AudioMeterInformation.MasterPeakValue*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));if(tick%6==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=d.AudioEndpointVolume.MasterVolumeLevelScalar*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch{foreach(var bar in meters)bar.Height=3;}};
   audioTimer.Start();
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Center }; content.Children.Add(panel); content.Children.Add(mediaPanel); content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;
