@@ -369,6 +369,15 @@ internal static class Program {
   var detail=new StackPanel{Margin=new Thickness(8,0,4,0)};detail.Children.Add(sectionTitle);detail.Children.Add(pageHost);
   settingsBody.Children.Add(new ScrollViewer{Content=categories,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});var detailScroll=new ScrollViewer{Content=detail,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};Grid.SetColumn(detailScroll,1);settingsBody.Children.Add(detailScroll);
   settingsPage.Children.Add(settingsBody);ShowSection(0);
+  Window? controlCenter=null;
+  var centerButton=new Button{Content="Open Control Center",Width=190,Margin=new Thickness(4)};Round(centerButton);generalSection.Children.Insert(0,centerButton);
+  centerButton.Click+=(_,_)=>{if(controlCenter!=null){controlCenter.Activate();return;}settingsPage.Children.Remove(settingsBody);var center=new Window{Title="Eclipse Control Center",Width=850,Height=600,MinWidth=620,MinHeight=400,Background=new SolidColorBrush(Color.FromRgb(20,20,26)),Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};controlCenter=center;settingsBody.ColumnDefinitions[0].Width=new GridLength(170);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;center.Content=settingsBody;center.Closed+=(_,_)=>{center.Content=null;settingsBody.ColumnDefinitions[0].Width=new GridLength(132);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=260;settingsPage.Children.Add(settingsBody);controlCenter=null;};center.Show();};
+  if(!prefs.ContainsKey("autoWeather"))prefs["autoWeather"]=false;
+  var weatherAuto=new CheckBox{Content="Refresh weather automatically",Foreground=Brushes.White,IsChecked=Enabled("autoWeather")};locationPage.Children.Add(weatherAuto);
+  var weatherTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};weatherTimer.Tick+=async (_,_)=>{if(Enabled("autoWeather")&&!string.IsNullOrWhiteSpace(cityInput.Text))await RefreshWeather();};
+  weatherAuto.Click+=async (_,_)=>{prefs["autoWeather"]=weatherAuto.IsChecked==true;SavePrefs();if(Enabled("autoWeather")){weatherTimer.Start();await RefreshWeather();}else weatherTimer.Stop();};
+  window.Loaded+=(_,_)=>{if(Enabled("autoWeather")&&!Array.Exists(args,a=>a=="--smoke-test"))weatherTimer.Start();};
+
   var widgetsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(12,4,12,8)};
   var clockLabel=new TextBlock{Foreground=Brushes.White,FontSize=26,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(clockLabel);
   var dateLabel=new TextBlock{Foreground=Brushes.Silver,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(dateLabel);var calendar=new StackPanel{Width=350,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,8,0,0)};
@@ -404,11 +413,14 @@ internal static class Program {
   var expandedGrip=new TextBlock{Text="⠿",Foreground=Brushes.Silver,FontSize=20,Width=28,TextAlignment=TextAlignment.Center,Cursor=System.Windows.Input.Cursors.SizeAll,ToolTip="Drag Eclipse"};
   tabs.Children.Insert(0,expandedGrip);
   var resetPosition=new Button{Content="Reset position",Margin=new Thickness(4)};Round(resetPosition);resetPosition.Width=140;resetPosition.Click+=(_,_)=>{var work=SystemParameters.WorkArea;window.Left=work.Left+(work.Width-window.Width)/2;window.Top=work.Top+8;SavePosition();};generalSection.Children.Add(resetPosition);
+  if(!prefs.ContainsKey("snapPosition"))prefs["snapPosition"]=true;
+  var snapOption=new CheckBox{Content="Snap to monitor center and edges",Foreground=Brushes.White,IsChecked=Enabled("snapPosition")};generalSection.Children.Add(snapOption);snapOption.Click+=(_,_)=>{prefs["snapPosition"]=snapOption.IsChecked==true;SavePrefs();};
+  void SnapPosition(){if(!Enabled("snapPosition"))return;var dpi=VisualTreeHelper.GetDpi(window);var screen=Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(window).Handle);var area=screen.WorkingArea;double left=area.Left/dpi.DpiScaleX,right=area.Right/dpi.DpiScaleX,top=area.Top/dpi.DpiScaleY;double center=(left+right-window.Width)/2;if(Math.Abs(window.Left-center)<24)window.Left=center;else if(Math.Abs(window.Left-left)<24)window.Left=left;else if(Math.Abs(window.Left+window.Width-right)<24)window.Left=right-window.Width;if(Math.Abs(window.Top-top)<24)window.Top=top+8;}
   Point dragOrigin=new Point();double dragLeft=0,dragTop=0;bool draggingIsland=false;
   foreach(var handle in new FrameworkElement[]{grip,dragHeader}){
    handle.PreviewMouseLeftButtonDown+=(_,e)=>{if(!Enabled("allowDrag"))return;for(var source=e.OriginalSource as DependencyObject;source!=null&&source!=handle;source=source is Visual?VisualTreeHelper.GetParent(source):LogicalTreeHelper.GetParent(source)){if(source is System.Windows.Controls.Primitives.ButtonBase)return;}dragOrigin=window.PointToScreen(e.GetPosition(window));dragLeft=window.Left;dragTop=window.Top;draggingIsland=true;handle.CaptureMouse();e.Handled=true;};
    handle.MouseMove+=(_,e)=>{if(!draggingIsland||!handle.IsMouseCaptured||e.LeftButton!=System.Windows.Input.MouseButtonState.Pressed)return;var p=window.PointToScreen(e.GetPosition(window));var dpi=VisualTreeHelper.GetDpi(window);window.Left=dragLeft+(p.X-dragOrigin.X)/dpi.DpiScaleX;window.Top=dragTop+(p.Y-dragOrigin.Y)/dpi.DpiScaleY;};
-   handle.MouseLeftButtonUp+=(_,e)=>{if(!draggingIsland)return;draggingIsland=false;handle.ReleaseMouseCapture();SavePosition();e.Handled=true;};
+   handle.MouseLeftButtonUp+=(_,e)=>{if(!draggingIsland)return;draggingIsland=false;handle.ReleaseMouseCapture();SnapPosition();SavePosition();e.Handled=true;};
    handle.LostMouseCapture+=(_,_)=>{if(draggingIsland){draggingIsland=false;SavePosition();}};
   }
   var dragOption=new CheckBox{Content="Allow mouse dragging",Foreground=Brushes.White,IsChecked=Enabled("allowDrag"),Margin=new Thickness(4)};
