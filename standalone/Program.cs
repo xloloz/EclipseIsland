@@ -406,7 +406,8 @@ internal static class Program {
   security.Children.Add(new TextBlock{Text="Device licensing · beta preview",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
   var deviceStatus=new TextBlock{Text="Device identity not initialized. License enforcement is not active.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(deviceStatus);
   var deviceCheck=new Button{Content="Initialize secure device identity",Width=260,Margin=new Thickness(0,4,0,4)};Round(deviceCheck);security.Children.Add(deviceCheck);
-  deviceCheck.Click+=async (_,_)=>{deviceCheck.IsEnabled=false;try{deviceStatus.Text="Checking TPM-backed identity…";var fingerprint=await System.Threading.Tasks.Task.Run(()=>DeviceIdentity.GetFingerprint());deviceStatus.Text="Device identity ready: "+fingerprint.Substring(0,16)+"…\nUse the license activation button below. Enforcement is not active.";}catch{deviceStatus.Text="TPM-backed identity unavailable. No license restriction applied.";}finally{deviceCheck.IsEnabled=true;}};
+  var identityStatus=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(identityStatus);
+  deviceCheck.Click+=async (_,_)=>{deviceCheck.IsEnabled=false;try{identityStatus.Text="Checking TPM-backed identity…";var fingerprint=await System.Threading.Tasks.Task.Run(()=>DeviceIdentity.GetFingerprint());identityStatus.Text="Device identity ready: "+fingerprint.Substring(0,16)+"…";}catch{identityStatus.Text="TPM-backed identity unavailable. No license restriction applied.";}finally{deviceCheck.IsEnabled=true;}};
   var licensePath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"license-v1.dat");
   var licenseInput=new PasswordBox{Foreground=Brushes.White,Background=new SolidColorBrush(Color.FromRgb(36,36,42)),Margin=new Thickness(0,4,0,4),MaxLength=64};
   security.Children.Add(new TextBlock{Text="Enter your individual beta license once. This preview verifies access but does not restrict startup.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
@@ -438,13 +439,18 @@ internal static class Program {
     using var result=await Post("/activate",new{id,signature});
     if(!result.RootElement.GetProperty("active").GetBoolean())throw new InvalidOperationException();
     if(!string.IsNullOrEmpty(entered)){var clear=System.Text.Encoding.UTF8.GetBytes(license);try{System.IO.File.WriteAllBytes(licensePath,System.Security.Cryptography.ProtectedData.Protect(clear,scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));}finally{Array.Clear(clear,0,clear.Length);}}
-    deviceStatus.Text="License verified online. Device signature accepted. Preview enforcement is off.";
+    deviceStatus.Text="License verified online. Device signature accepted. Preview enforcement is off.\nLast verified: "+DateTime.Now.ToString("g");
    }catch(System.Net.Http.HttpRequestException ex){deviceStatus.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected: check expiration, revocation or device binding.":"License service unavailable or request rejected. Verification not confirmed.";}
    catch{deviceStatus.Text="License verification failed. Check TPM availability and try again.";}
    finally{licenseBusy=false;activateLicense.IsEnabled=true;}
   }
   activateLicense.Click+=async (_,_)=>{var entered=licenseInput.Password.Trim();licenseInput.Clear();await VerifyLicense(entered);};
-  if(!Array.Exists(args,a=>a=="--smoke-test"))window.Loaded+=async (_,_)=>{if(System.IO.File.Exists(licensePath))await VerifyLicense();};
+  if(!Array.Exists(args,a=>a=="--smoke-test")){
+   var licenseTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};
+   licenseTimer.Tick+=async (_,_)=>{if(System.IO.File.Exists(licensePath))await VerifyLicense();};
+   window.Loaded+=async (_,_)=>{licenseTimer.Start();if(System.IO.File.Exists(licensePath))await VerifyLicense();};
+   window.Closed+=(_,_)=>licenseTimer.Stop();
+  }
   security.Children.Add(new TextBlock{Text="Owner Control Center · secure web administration",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
   security.Children.Add(new TextBlock{Text="Management opens the official services in your browser. GitHub and Cloudflare enforce account permissions. Eclipse does not store administrator tokens or grant owner access.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
   foreach(var item in new[]{("Private crash reports","https://github.com/xloloz/EclipseDiagnostics/issues"),("Manage beta releases","https://github.com/xloloz/EclipseIsland/releases"),("Build and signing status","https://github.com/xloloz/EclipseIsland/actions"),("Reporting access and revocation","https://one.dash.cloudflare.com/"),("Worker security and rate limits","https://dash.cloudflare.com/")}){var adminLink=new Button{Content=item.Item1,Width=260,Margin=new Thickness(0,4,0,4)};Round(adminLink);security.Children.Add(adminLink);adminLink.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.Item2){UseShellExecute=true});}catch{firewallStatus.Text="Could not open management page.";}};}
