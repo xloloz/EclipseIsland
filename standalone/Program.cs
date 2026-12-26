@@ -403,8 +403,14 @@ internal static class Program {
   panel.Children.Insert(0,grip);grip.Width=18;grip.Opacity=0;panel.Width=228;panel.MouseEnter+=(_,_)=>grip.Opacity=1;panel.MouseLeave+=(_,_)=>grip.Opacity=0;
   var expandedGrip=new TextBlock{Text="⠿",Foreground=Brushes.Silver,FontSize=20,Width=28,TextAlignment=TextAlignment.Center,Cursor=System.Windows.Input.Cursors.SizeAll,ToolTip="Drag Eclipse"};
   tabs.Children.Insert(0,expandedGrip);
-  foreach(var handle in new[]{grip,expandedGrip})handle.MouseLeftButtonDown+=(_,e)=>{if(!Enabled("allowDrag"))return;e.Handled=true;try{window.DragMove();SavePosition();}catch(InvalidOperationException){}};
   var resetPosition=new Button{Content="Reset position",Margin=new Thickness(4)};Round(resetPosition);resetPosition.Width=140;resetPosition.Click+=(_,_)=>{var work=SystemParameters.WorkArea;window.Left=work.Left+(work.Width-window.Width)/2;window.Top=work.Top+8;SavePosition();};generalSection.Children.Add(resetPosition);
+  Point dragOrigin=new Point();double dragLeft=0,dragTop=0;bool draggingIsland=false;
+  foreach(var handle in new[]{grip,expandedGrip}){
+   handle.PreviewMouseLeftButtonDown+=(_,e)=>{if(!Enabled("allowDrag"))return;dragOrigin=window.PointToScreen(e.GetPosition(window));dragLeft=window.Left;dragTop=window.Top;draggingIsland=true;handle.CaptureMouse();e.Handled=true;};
+   handle.MouseMove+=(_,e)=>{if(!draggingIsland||!handle.IsMouseCaptured||e.LeftButton!=System.Windows.Input.MouseButtonState.Pressed)return;var p=window.PointToScreen(e.GetPosition(window));var dpi=VisualTreeHelper.GetDpi(window);window.Left=dragLeft+(p.X-dragOrigin.X)/dpi.DpiScaleX;window.Top=dragTop+(p.Y-dragOrigin.Y)/dpi.DpiScaleY;};
+   handle.MouseLeftButtonUp+=(_,e)=>{if(!draggingIsland)return;draggingIsland=false;handle.ReleaseMouseCapture();SavePosition();e.Handled=true;};
+   handle.LostMouseCapture+=(_,_)=>{if(draggingIsland){draggingIsland=false;SavePosition();}};
+  }
   var dragOption=new CheckBox{Content="Allow mouse dragging",Foreground=Brushes.White,IsChecked=Enabled("allowDrag"),Margin=new Thickness(4)};
   dragOption.Click+=(_,_)=>{prefs["allowDrag"]=dragOption.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};generalSection.Children.Insert(0,dragOption);
   bool isExpanded=false;
