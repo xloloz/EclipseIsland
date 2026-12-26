@@ -38,6 +38,7 @@ internal static class Program {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
+  if(Array.Exists(args,a=>a=="--startup"))System.Threading.Thread.Sleep(10000);
   var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
   var window = new Window { Title="Eclipse Island Alpha", Width=540, Height=410, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
   var area=SystemParameters.WorkArea;
@@ -277,6 +278,18 @@ internal static class Program {
   var openSettings=new Button{Content="Open settings folder",Width=170,Margin=new Thickness(0,4,0,4)};Round(openSettings);recovery.Children.Add(openSettings);
   openSettings.Click+=(_,_)=>{try{var folder=System.IO.Path.GetDirectoryName(prefPath)!;System.IO.Directory.CreateDirectory(folder);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder){UseShellExecute=true});}catch{recoveryStatus.Text="Could not open folder.";}};
   var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(actions);
+  const string startupName="EclipseIslandStandalone";
+  const string startupKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
+  string StartupCommand()=>"\""+Environment.ProcessPath+"\" --startup";
+  bool StartupEnabled(){try{using var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(startupKey);return string.Equals(key?.GetValue(startupName) as string,StartupCommand(),StringComparison.OrdinalIgnoreCase);}catch{return false;}}
+  var startupStatus=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
+  var startupToggle=new CheckBox{Content="Start Eclipse with Windows",Foreground=Brushes.White,IsChecked=StartupEnabled(),Margin=new Thickness(0,8,0,4)};
+  generalSection.Children.Add(startupToggle);generalSection.Children.Add(startupStatus);
+  bool changingStartup=false;
+  void ChangeStartup(bool enable){if(changingStartup)return;changingStartup=true;try{using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(startupKey);if(key==null)throw new InvalidOperationException();if(enable){if(string.IsNullOrWhiteSpace(Environment.ProcessPath))throw new InvalidOperationException();key.SetValue(startupName,StartupCommand(),Microsoft.Win32.RegistryValueKind.String);}else key.DeleteValue(startupName,false);startupStatus.Text=enable?"Starts 10 seconds after Windows sign-in.":"Automatic startup disabled.";}catch{startupStatus.Text="Could not change Windows startup registration.";}finally{startupToggle.IsChecked=StartupEnabled();changingStartup=false;}}
+  startupToggle.Checked+=(_,_)=>ChangeStartup(true);startupToggle.Unchecked+=(_,_)=>ChangeStartup(false);
+  startupStatus.Text=StartupEnabled()?"Starts 10 seconds after Windows sign-in.":"Automatic startup disabled.";
+
   var settingsBody=new Grid();settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(112)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
   var categories=new StackPanel{Margin=new Thickness(0,0,8,0)};
   var pages=new (string name,StackPanel panel)[]{("General",generalSection),("Appearance",appearance),("Performance",hardware),("Intelligence",intelligence),("Modules",modules),("Automation",automation),("Permissions",compatibility),("Updates",updateSection),("Recovery",recovery)};
