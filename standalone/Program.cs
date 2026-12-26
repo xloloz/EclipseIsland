@@ -8,7 +8,21 @@ internal static class Program {
  [System.Runtime.InteropServices.DllImport("user32.dll")]
  static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
  static void Media(byte key) { keybd_event(key,0,0,UIntPtr.Zero); keybd_event(key,0,2,UIntPtr.Zero); }
+ static void ApplyUpdate(string target,string parent){
+  try{
+   var source=Environment.ProcessPath??throw new InvalidOperationException();
+   target=System.IO.Path.GetFullPath(target);
+   if(!int.TryParse(parent,out int pid)||!string.Equals(System.IO.Path.GetDirectoryName(source),System.IO.Path.GetDirectoryName(target),StringComparison.OrdinalIgnoreCase)||!string.Equals(source,target+".pending.exe",StringComparison.OrdinalIgnoreCase))return;
+   try{using var p=System.Diagnostics.Process.GetProcessById(pid);if(!p.WaitForExit(30000))return;}catch(ArgumentException){}
+   var temp=target+".installing";var backup=target+".backup";
+   System.IO.File.Copy(source,temp,true);
+   System.IO.File.Replace(temp,target,backup,true);
+   try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false});}
+   catch{System.IO.File.Replace(backup,target,null,true);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false});}
+  }catch(Exception ex){System.Windows.MessageBox.Show("Eclipse update could not be installed: "+ex.Message);}
+ }
  [STAThread] static void Main(string[] args) {
+  if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -128,9 +142,13 @@ internal static class Program {
   var settingsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(18,4,18,10)};
   var settingsLabel=new TextBlock{Text="Eclipse Island",Foreground=Brushes.White,FontSize=18,Margin=new Thickness(0,0,0,12)};
   settingsPage.Children.Add(settingsLabel);
-  var updateStatus=new TextBlock{Text="Alpha 8 · Standalone beta channel",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
-  var updateButton=new Button{Content="Check for updates",Height=30,Margin=new Thickness(0,0,0,6)};Round(updateButton);
-  settingsPage.Children.Add(updateStatus);settingsPage.Children.Add(updateButton);
+  var updateStatus=new TextBlock{Text="Alpha 8.1 · Standalone beta channel",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
+  var updateButton=new Button{Content="Check for updates",Height=30,Margin=new Thickness(0,0,0,6)};Round(updateButton);updateButton.Width=190;
+  var installButton=new Button{Content="Install and restart",Height=30,Visibility=Visibility.Collapsed};Round(installButton);installButton.Width=190;
+  var updateProgress=new ProgressBar{Height=6,Minimum=0,Maximum=100,Visibility=Visibility.Collapsed,Margin=new Thickness(0,4,0,4)};
+  settingsPage.Children.Add(updateStatus);settingsPage.Children.Add(updateButton);settingsPage.Children.Add(updateProgress);settingsPage.Children.Add(installButton);
+  string? readyPath=null;string? readyHash=null;
+  installButton.Click+=async (_,_)=>{try{if(readyPath==null||readyHash==null)return;using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var target=Environment.ProcessPath??throw new InvalidOperationException();var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}};
   bool checkingUpdate=false;
   async System.Threading.Tasks.Task CheckUpdate(){
    if(checkingUpdate)return;checkingUpdate=true;updateButton.IsEnabled=false;updateStatus.Text="Checking signed beta releases…";
@@ -140,19 +158,37 @@ internal static class Program {
     using var http=new System.Net.Http.HttpClient{Timeout=TimeSpan.FromSeconds(20)};http.DefaultRequestHeaders.UserAgent.ParseAdd("EclipseIsland-Updater/8");
     using var releases=System.Text.Json.JsonDocument.Parse(await http.GetStringAsync("https://api.github.com/repos/xloloz/EclipseIsland/releases?per_page=100"));
     var current=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version??new Version(6,1,8,0);
-    Version? newest=null;
+    Version? newest=null;string? downloadUrl=null,expectedHash=null;long expectedSize=0;
     foreach(var release in releases.RootElement.EnumerateArray()){
      if(release.GetProperty("draft").GetBoolean()||!release.GetProperty("prerelease").GetBoolean())continue;
      string tag=release.GetProperty("tag_name").GetString()??"";
-     if(!tag.StartsWith("standalone-beta-",StringComparison.Ordinal)||!Version.TryParse(tag.Substring(16),out var version)||version<=current||(newest!=null&&version<=newest))continue;
+     if(!tag.StartsWith("standalone-beta-",StringComparison.Ordinal)||!Version.TryParse(tag.Substring("standalone-beta-".Length),out var version)||version<=current||(newest!=null&&version<=newest))continue;
      string url="https://github.com/xloloz/EclipseIsland/releases/download/"+tag+"/";
      var bytes=await http.GetByteArrayAsync(url+"manifest.json");var sig=Convert.FromBase64String(await http.GetStringAsync(url+"manifest.sig"));
      if(!rsa.VerifyData(bytes,sig,System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.RSASignaturePadding.Pkcs1))throw new InvalidOperationException("Invalid release signature");
      using var manifest=System.Text.Json.JsonDocument.Parse(bytes);var m=manifest.RootElement;
      if(m.GetProperty("channel").GetString()!="standalone-beta"||m.GetProperty("version").GetString()!=version.ToString()||m.GetProperty("filename").GetString()!="EclipseIsland.exe"||m.GetProperty("size").GetInt64()<=0||!System.Text.RegularExpressions.Regex.IsMatch(m.GetProperty("sha256").GetString()??"","^[a-fA-F0-9]{64}$"))throw new InvalidOperationException("Invalid release manifest");
-     newest=version;
+     newest=version;downloadUrl=url+"EclipseIsland.exe";expectedHash=m.GetProperty("sha256").GetString();expectedSize=m.GetProperty("size").GetInt64();
     }
-    updateStatus.Text=newest==null?"No newer beta found.":"Signed update "+newest+" available · installation pending";
+    if(newest==null){updateStatus.Text="No newer beta found.";return;}
+    if(expectedSize>500_000_000||downloadUrl==null||expectedHash==null)throw new InvalidOperationException("Invalid download");
+    var target=Environment.ProcessPath??throw new InvalidOperationException();
+    var pending=target+".pending.exe";var partial=pending+".part";
+    installButton.Visibility=Visibility.Collapsed;readyPath=null;readyHash=null;
+    updateProgress.Visibility=Visibility.Visible;updateProgress.Value=0;
+    updateStatus.Text="Downloading signed update "+newest;
+
+    using(var response=await http.GetAsync(downloadUrl,System.Net.Http.HttpCompletionOption.ResponseHeadersRead)){
+     response.EnsureSuccessStatusCode();
+     using var input=await response.Content.ReadAsStreamAsync();using var output=new System.IO.FileStream(partial,System.IO.FileMode.Create,System.IO.FileAccess.Write,System.IO.FileShare.None,65536,true);
+     using var cancel=new System.Threading.CancellationTokenSource(TimeSpan.FromMinutes(10));
+     byte[] buffer=new byte[65536];long total=0;int n;
+     while((n=await input.ReadAsync(buffer.AsMemory(),cancel.Token))>0){total+=n;if(total>expectedSize)throw new InvalidOperationException("Unexpected download size");await output.WriteAsync(buffer.AsMemory(0,n),cancel.Token);updateProgress.Value=100.0*total/expectedSize;}
+     if(total!=expectedSize)throw new InvalidOperationException("Incomplete download");
+    }
+    using(var f=System.IO.File.OpenRead(partial)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),expectedHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Hash mismatch");}
+    System.IO.File.Move(partial,pending,true);readyPath=pending;readyHash=expectedHash;
+    updateStatus.Text="Verified update "+newest+" ready";installButton.Visibility=Visibility.Visible;
    }catch(Exception){updateStatus.Text="Update check unavailable or verification failed.";}finally{checkingUpdate=false;updateButton.IsEnabled=true;}
   }
   updateButton.Click+=async (_,_)=>await CheckUpdate();
@@ -188,7 +224,7 @@ internal static class Program {
   var glass=new LinearGradientBrush(Color.FromRgb(9,9,12),Color.FromRgb(14,14,18),90);bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[1].Color=Color.FromRgb((byte)(a.R/6),(byte)(a.G/6),(byte)(a.B/6));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   bool isExpanded=false;
-  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:255;bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:300;bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
   EventHandler render=(_,_)=>{
