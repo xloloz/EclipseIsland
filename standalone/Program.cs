@@ -334,7 +334,9 @@ internal static class Program {
   var crashHistory=new Button{Content="View local crash history",Width=180,Margin=new Thickness(0,4,0,4)};Round(crashHistory);recovery.Children.Add(crashHistory);crashHistory.Click+=(_,_)=>{try{if(!System.IO.File.Exists(crashPath)){recoveryStatus.Text="No UI crashes recorded.";return;}System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe"){UseShellExecute=false,ArgumentList={crashPath}});}catch{recoveryStatus.Text="Could not open crash history.";}};
   if(!prefs.ContainsKey("remoteDiagnostics"))prefs["remoteDiagnostics"]=false;
   var endpointPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"diagnostics-endpoint.txt");
-  var endpointInput=new TextBox{Margin=new Thickness(0,4,0,4),Text=System.IO.File.Exists(endpointPath)?System.IO.File.ReadAllText(endpointPath).Trim():""};recovery.Children.Add(new TextBlock{Text="Private HTTPS diagnostic receiver (developer supplied)",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});recovery.Children.Add(endpointInput);
+  // Provision only the public receiver address; never ship a shared service secret.
+  if(!Array.Exists(args,a=>a=="--smoke-test"))try{if(!System.IO.File.Exists(endpointPath)){System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(endpointPath)!);System.IO.File.WriteAllText(endpointPath,"https://eclipse-diagnostics.monzterrocks.workers.dev/report");}}catch{}
+  var endpointInput=new TextBox{Margin=new Thickness(0,4,0,4),Text=System.IO.File.Exists(endpointPath)?System.IO.File.ReadAllText(endpointPath).Trim():""};recovery.Children.Add(new TextBlock{Text="Reporting receiver (automatically configured for new installs)",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});recovery.Children.Add(endpointInput);
   var saveEndpoint=new Button{Content="Save reporting endpoint",Width=220};Round(saveEndpoint);recovery.Children.Add(saveEndpoint);
   var credentialPath=endpointPath+".credentials";
   var clientIdInput=new TextBox{Margin=new Thickness(0,4,0,4)};
