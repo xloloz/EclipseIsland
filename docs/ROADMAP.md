@@ -90,3 +90,12 @@ Reference: https://notchpixel.com/ (public feature descriptions only; original E
 - Future owner console: authenticate with GitHub using an approved OAuth flow and verify repository permissions server-side; signed short-lived scoped claims if a backend is introduced. No embedded owner password or client-only privilege checks.
 - Beta access: explicit enrollment, separate signed channel, revocable authorization for restricted downloads if private distribution is required. Public releases are not access-controlled.
 - Security Center: read-only Windows firewall profile status, Defender status and security history first. Later local user-confirmed elevated changes, with rollback and audit. No remote access to friends' machines or automatic security disabling.
+
+
+## Alpha 8.10 — development scope
+- Added kernel CPU and physical-memory usage sampling, bounded in-memory CPU/RAM graphs and separate Eclipse process usage.
+- Adaptive activity now reduces polling on battery, with supported games, under sustained CPU/memory pressure, and in safe mode; no changes to Windows power plans or game settings.
+- Corrected vertical scrollbar track bindings and stopped the seek timer when not dragging.
+- CPU temperature and game FPS/frame time stay explicitly unavailable until a supported measured provider is implemented; do not substitute UI animation rates or ACPI thermal zones.
+- Windows acceptance pending: compare CPU/RAM to Task Manager; verify graph gaps and safe mode; scroll the full settings and Control Center panes; validate Spotify seek/volume, gaming responsiveness and idle resource measurements.
+- Do not publish to the automatic beta feed until the build and smoke test pass and manual Windows regression is accepted. Cloudflare and hosted owner authentication remain deferred.

@@ -37,6 +37,7 @@ internal static class Program {
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
+  if(Array.Exists(args,a=>a=="--smoke-test"))SystemTelemetry.SelfTest();
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   int startupDelay=10;try{using var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\EclipseIsland");startupDelay=Math.Clamp((int)(k?.GetValue("StartupDelay")??10),0,60);}catch{}
@@ -45,9 +46,9 @@ internal static class Program {
   var darkResources=(ResourceDictionary)System.Windows.Markup.XamlReader.Parse("""
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
  <Style TargetType="{x:Type ScrollBar}">
-  <Setter Property="Width" Value="8"/>
+  <Setter Property="Width" Value="10"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ScrollBar}">
-   <Border Background="#16161B" CornerRadius="4"><Track x:Name="PART_Track" IsDirectionReversed="True">
+   <Border Background="#16161B" CornerRadius="4"><Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}" IsDirectionReversed="True">
     <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton>
     <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="{x:Type Thumb}"><Border Background="#62626C" CornerRadius="4" Margin="1"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
     <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton>
@@ -95,14 +96,13 @@ internal static class Program {
   bool seeking=false;
   DateTime seekUntil=DateTime.MinValue;
   double pendingSeek=-1;
-  void FinishSeek(){if(!seeking)return;seeking=false;double destination=progress.Value;if(bridge.Control("seek",destination)){pendingSeek=destination;seekUntil=DateTime.UtcNow.AddSeconds(3);}else{pendingSeek=-1;seekUntil=DateTime.MinValue;}}
-  progress.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>{seeking=true;}),true);
+  var seekTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
+  void FinishSeek(){seekTimer.Stop();if(!seeking)return;seeking=false;double destination=progress.Value;if(bridge.Control("seek",destination)){pendingSeek=destination;seekUntil=DateTime.UtcNow.AddSeconds(3);}else{pendingSeek=-1;seekUntil=DateTime.MinValue;}}
+  progress.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>{seeking=true;seekTimer.Start();}),true);
   progress.ValueChanged+=(_,_)=>{if(seeking&&!updatingProgress)time.Text=TimeSpan.FromMilliseconds(progress.Value).ToString(@"m\:ss")+"   /   "+TimeSpan.FromMilliseconds(progress.Maximum).ToString(@"m\:ss");};
   progress.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>progress.Dispatcher.BeginInvoke(new Action(FinishSeek))),true);
   progress.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,new System.Windows.Controls.Primitives.DragCompletedEventHandler((_,_)=>FinishSeek()),true);
-  var seekTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
   seekTimer.Tick+=(_,_)=>{if(seeking&&System.Windows.Input.Mouse.LeftButton==System.Windows.Input.MouseButtonState.Released)FinishSeek();};
-  seekTimer.Start();
   string artUrl="";
   Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager? mediaManager=null;
   string nativeTitle="",nativeArtist="";
@@ -193,8 +193,14 @@ internal static class Program {
   foreach(var key in new[]{"autoCheck","autoDownload","autoInstall"})if(!prefs.ContainsKey(key))prefs[key]=true;
   bool Enabled(string key)=>!prefs.TryGetValue(key,out bool value)||value;
   void SavePrefs(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}}
+  Action? refreshBudget=null;
   var options=new StackPanel();
-  var appearance=new StackPanel();var hardware=new StackPanel();var compatibility=new StackPanel();var performance=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};hardware.Children.Add(performance);bool resourcePressure=false;
+  var appearance=new StackPanel();var hardware=new StackPanel();var compatibility=new StackPanel();var performance=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};var cpuCard=new TelemetryCard("System CPU",Color.FromRgb(116,183,255));
+  var ramCard=new TelemetryCard("System memory",Color.FromRgb(141,220,173));
+  hardware.Children.Add(cpuCard);hardware.Children.Add(ramCard);hardware.Children.Add(performance);
+  bool resourcePressure=false,batteryReduced=false;
+  var sensorAvailability=new TextBlock{Text="CPU temperature and game FPS / frame times: no supported provider connected. Not estimated.",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,8)};
+  hardware.Children.Add(sensorAvailability);
   int profile=1;bool scanned=false;ulong memoryBytes=0;
   var specs=new TextBlock{Foreground=Brushes.Silver,Text="Scanning local hardware…",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
   hardware.Children.Add(specs);
@@ -202,11 +208,11 @@ internal static class Program {
   mode.SelectedIndex=prefs.TryGetValue("profileLight",out var light)&&light?1:prefs.TryGetValue("profileBalanced",out var balanced)&&balanced?2:prefs.TryGetValue("profileFast",out var fast)&&fast?3:0;
   hardware.Children.Add(mode);
   void ApplyProfile(){profile=mode.SelectedIndex>0?mode.SelectedIndex-1:!scanned?0:memoryBytes<12UL*1024*1024*1024||Environment.ProcessorCount<6?0:memoryBytes>=24UL*1024*1024*1024&&Environment.ProcessorCount>=12?2:1;audioTimer.Interval=TimeSpan.FromMilliseconds(profile==0?350:profile==1?220:180);}
-  mode.SelectionChanged+=(_,_)=>{prefs["profileLight"]=mode.SelectedIndex==1;prefs["profileBalanced"]=mode.SelectedIndex==2;prefs["profileFast"]=mode.SelectedIndex==3;SavePrefs();ApplyProfile();};
+  mode.SelectionChanged+=(_,_)=>{prefs["profileLight"]=mode.SelectedIndex==1;prefs["profileBalanced"]=mode.SelectedIndex==2;prefs["profileFast"]=mode.SelectedIndex==3;SavePrefs();ApplyProfile();refreshBudget?.Invoke();};
   async System.Threading.Tasks.Task ScanHardware(){try{var result=await System.Threading.Tasks.Task.Run(()=>{using var key=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");string cpu=key?.GetValue("ProcessorNameString")?.ToString()?.Trim()??"Unknown CPU";ulong ram=new Microsoft.VisualBasic.Devices.ComputerInfo().TotalPhysicalMemory;return (cpu,ram);});memoryBytes=result.ram;scanned=true;specs.Text=result.cpu+"\n"+Environment.ProcessorCount+" logical processors · "+(memoryBytes/1073741824.0).ToString("0.#")+" GB RAM\n"+Environment.OSVersion.VersionString+"\nGraphics capability tier: "+(RenderCapability.Tier>>16);ApplyProfile();}catch{specs.Text="Hardware scan unavailable; conservative defaults active.";}}
   var rescan=new Button{Content="Rescan hardware",Margin=new Thickness(0,4,0,4)};Round(rescan);rescan.Width=160;rescan.Click+=async (_,_)=>await ScanHardware();hardware.Children.Add(rescan);
   window.Loaded+=async (_,_)=>await ScanHardware();ApplyProfile();
-  void Option(string key,string label,StackPanel? target=null){var toggle=new Button{Height=32,Background=Brushes.Transparent,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(0)};var toggleTemplate=new ControlTemplate(typeof(Button));var toggleBorder=new FrameworkElementFactory(typeof(Border));toggleBorder.SetValue(Border.BackgroundProperty,Brushes.Transparent);var togglePresenter=new FrameworkElementFactory(typeof(ContentPresenter));togglePresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Stretch);togglePresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);toggleBorder.AppendChild(togglePresenter);toggleTemplate.VisualTree=toggleBorder;toggle.Template=toggleTemplate;var row=new DockPanel();var track=new Border{Width=36,Height=20,CornerRadius=new CornerRadius(10),VerticalAlignment=VerticalAlignment.Center};var thumb=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=Brushes.White,Margin=new Thickness(3)};track.Child=thumb;DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);row.Children.Add(new TextBlock{Text=label,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center});toggle.Content=row;void Refresh(){bool on=Enabled(key);track.Background=new SolidColorBrush(on?Color.FromRgb(35,170,100):Color.FromRgb(65,65,72));thumb.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}toggle.Click+=(_,_)=>{prefs[key]=!Enabled(key);SavePrefs();Refresh();};Refresh();(target??options).Children.Add(toggle);}
+  void Option(string key,string label,StackPanel? target=null){var toggle=new Button{Height=32,Background=Brushes.Transparent,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(0)};var toggleTemplate=new ControlTemplate(typeof(Button));var toggleBorder=new FrameworkElementFactory(typeof(Border));toggleBorder.SetValue(Border.BackgroundProperty,Brushes.Transparent);var togglePresenter=new FrameworkElementFactory(typeof(ContentPresenter));togglePresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Stretch);togglePresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);toggleBorder.AppendChild(togglePresenter);toggleTemplate.VisualTree=toggleBorder;toggle.Template=toggleTemplate;var row=new DockPanel();var track=new Border{Width=36,Height=20,CornerRadius=new CornerRadius(10),VerticalAlignment=VerticalAlignment.Center};var thumb=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=Brushes.White,Margin=new Thickness(3)};track.Child=thumb;DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);row.Children.Add(new TextBlock{Text=label,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center});toggle.Content=row;void Refresh(){bool on=Enabled(key);track.Background=new SolidColorBrush(on?Color.FromRgb(35,170,100):Color.FromRgb(65,65,72));thumb.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}toggle.Click+=(_,_)=>{prefs[key]=!Enabled(key);SavePrefs();Refresh();refreshBudget?.Invoke();};Refresh();(target??options).Children.Add(toggle);}
   Option("smartPerformance","Adaptive resource management",hardware);
   Option("batterySaver","Reduce activity on battery",hardware);
   var diagnostics=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8),Text="Run checks to inspect local access."};compatibility.Children.Add(diagnostics);
@@ -225,7 +231,7 @@ internal static class Program {
   bool gameRunning=false,gameScanBusy=false;
   var gameStatus=new TextBlock{Foreground=Brushes.Silver,Text="Game detection starting…",Margin=new Thickness(0,6,0,6)};
   var gameTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
-  gameTimer.Tick+=async (_,_)=>{if(gameScanBusy)return;gameScanBusy=true;try{gameRunning=await System.Threading.Tasks.Task.Run(GameRunning);gameStatus.Text=gameRunning?"Supported game detected":"No supported game detected";}catch{gameRunning=true;gameStatus.Text="Game detection unavailable";}finally{gameScanBusy=false;}};
+  gameTimer.Tick+=async (_,_)=>{if(gameScanBusy)return;gameScanBusy=true;try{gameRunning=await System.Threading.Tasks.Task.Run(GameRunning);gameStatus.Text=gameRunning?"Supported game detected":"No supported game detected";refreshBudget?.Invoke();}catch{gameRunning=true;gameStatus.Text="Game detection unavailable";refreshBudget?.Invoke();}finally{gameScanBusy=false;}};
   gameTimer.Start();window.Closed+=(_,_)=>gameTimer.Stop();
   var downloadButton=new Button{Content="Download update",Visibility=Visibility.Collapsed};Round(downloadButton);downloadButton.Width=190;settingsPage.Children.Add(downloadButton);
   string? readyPath=null;string? readyHash=null;
@@ -378,7 +384,7 @@ internal static class Program {
   weatherButton.Click+=async (_,_)=>await RefreshWeather();
   locationPage.Children.Add(new TextBlock{Text="Weather lookup shares the selected city and its approximate coordinates with Open-Meteo.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
   var darkScrollStyle=(Style)app.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)];
-  void ApplyDarkScroll(DependencyObject parent){for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is System.Windows.Controls.Primitives.ScrollBar bar&&bar.Orientation==Orientation.Vertical){bar.Style=darkScrollStyle;foreach(var setter in darkScrollStyle.Setters)if(setter is Setter s&&s.Property==Control.TemplateProperty&&s.Value is ControlTemplate template)bar.Template=template;bar.Width=8;}ApplyDarkScroll(child);}}
+  void ApplyDarkScroll(DependencyObject parent){for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is System.Windows.Controls.Primitives.ScrollBar bar&&bar.Orientation==Orientation.Vertical){bar.Style=darkScrollStyle;foreach(var setter in darkScrollStyle.Setters)if(setter is Setter s&&s.Property==Control.TemplateProperty&&s.Value is ControlTemplate template)bar.Template=template;bar.Width=10;}ApplyDarkScroll(child);}}
   var settingsBody=new Grid();settingsBody.Loaded+=(_,_)=>ApplyDarkScroll(settingsBody);
 settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
   var categories=new StackPanel{Margin=new Thickness(0,0,8,0)};
@@ -393,7 +399,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   settingsPage.Children.Add(settingsBody);ShowSection(0);
   Window? controlCenter=null;
   var centerButton=new Button{Content="Open Control Center",Width=190,Margin=new Thickness(4)};Round(centerButton);generalSection.Children.Insert(0,centerButton);
-  centerButton.Click+=(_,_)=>{if(controlCenter!=null){controlCenter.Activate();return;}settingsPage.Children.Remove(settingsBody);var center=new Window{Title="Eclipse Control Center",Width=850,Height=600,MinWidth=620,MinHeight=400,Background=new SolidColorBrush(Color.FromRgb(20,20,26)),Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};controlCenter=center;settingsBody.ColumnDefinitions[0].Width=new GridLength(170);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;center.Content=settingsBody;center.Closed+=(_,_)=>{center.Content=null;settingsBody.ColumnDefinitions[0].Width=new GridLength(132);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=260;settingsPage.Children.Add(settingsBody);controlCenter=null;};center.Show();};
+  centerButton.Click+=(_,_)=>{if(controlCenter!=null){controlCenter.Activate();return;}settingsPage.Children.Remove(settingsBody);var center=new Window{Title="Eclipse Control Center",Width=850,Height=600,MinWidth=620,MinHeight=400,Background=new SolidColorBrush(Color.FromRgb(20,20,26)),Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};controlCenter=center;settingsBody.ColumnDefinitions[0].Width=new GridLength(170);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;center.Content=settingsBody;center.Closed+=(_,_)=>{center.Content=null;settingsBody.ColumnDefinitions[0].Width=new GridLength(166);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=260;settingsPage.Children.Add(settingsBody);controlCenter=null;};center.Show();};
   if(!prefs.ContainsKey("autoWeather"))prefs["autoWeather"]=false;
   var weatherAuto=new CheckBox{Content="Refresh weather automatically",Foreground=Brushes.White,IsChecked=Enabled("autoWeather")};locationPage.Children.Add(weatherAuto);
   var weatherTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};weatherTimer.Tick+=async (_,_)=>{if(Enabled("autoWeather")&&!string.IsNullOrWhiteSpace(cityInput.Text))await RefreshWeather();};
@@ -425,7 +431,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel);var dragHeader=new Grid{Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Stretch,Visibility=Visibility.Collapsed};dragHeader.Children.Add(tabs);content.Children.Add(dragHeader); var musicHeader=new Grid{Margin=new Thickness(10,0,10,0)};musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});musicHeader.Children.Add(trackRow);Grid.SetColumn(mediaPanel,1);musicHeader.Children.Add(mediaPanel);content.Children.Add(musicHeader);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;content.Children.Add(widgetsPage);content.Children.Add(settingsPage);
   var bubble=new Border { Width=240, Height=40, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
-  var glass=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.8,1)};glass.GradientStops.Add(new GradientStop(Color.FromRgb(30,40,34),0));glass.GradientStops.Add(new GradientStop(Color.FromRgb(7,7,10),.55));glass.GradientStops.Add(new GradientStop(Color.FromRgb(14,20,17),1));bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[0].Color=Color.FromRgb((byte)(a.R*.38),(byte)(a.G*.38),(byte)(a.B*.38));glass.GradientStops[2].Color=Color.FromRgb((byte)(a.R*.17),(byte)(a.G*.17),(byte)(a.B*.17));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(0);
+  var glass=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.8,1)};glass.GradientStops.Add(new GradientStop(Color.FromRgb(30,40,34),0));glass.GradientStops.Add(new GradientStop(Color.FromRgb(7,7,10),.55));glass.GradientStops.Add(new GradientStop(Color.FromRgb(14,20,17),1));bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[0].Color=Color.FromRgb((byte)(a.R*.38),(byte)(a.G*.38),(byte)(a.B*.38));glass.GradientStops[2].Color=Color.FromRgb((byte)(a.R*.17),(byte)(a.G*.17),(byte)(a.B*.17));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   var positionPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"position.json");
   void SavePosition(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(positionPath)!);System.IO.File.WriteAllText(positionPath,System.Text.Json.JsonSerializer.Serialize(new[]{window.Left,window.Top}));}catch{}}
@@ -464,13 +470,55 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   if(!Array.Exists(args,a=>a=="--smoke-test"))gpuTimer.Start();
   window.Closed+=(_,_)=>gpuTimer.Stop();
   var perfTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
-  TimeSpan lastCpu=TimeSpan.Zero;var perfClock=System.Diagnostics.Stopwatch.StartNew();double lastSample=0;bool perfBusy=false;int pressureSamples=0;
-  perfTimer.Tick+=async (_,_)=>{if(!Enabled("resourceMonitor")){performance.Text="Resource monitoring disabled.";audioTimer.Interval=TimeSpan.FromMilliseconds(Enabled("gamingReduction")&&gameRunning?450:profile==0?350:profile==1?220:180);return;}if(perfBusy)return;perfBusy=true;try{var sample=await System.Threading.Tasks.Task.Run(()=>{using var p=System.Diagnostics.Process.GetCurrentProcess();return (cpu:p.TotalProcessorTime,ram:p.WorkingSet64,available:new Microsoft.VisualBasic.Devices.ComputerInfo().AvailablePhysicalMemory);});double now=perfClock.Elapsed.TotalSeconds;double cpu=lastSample>0?Math.Max(0,(sample.cpu-lastCpu).TotalSeconds/(now-lastSample)/Environment.ProcessorCount*100):0;lastSample=now;lastCpu=sample.cpu;bool low=sample.available<1536UL*1024*1024;pressureSamples=Math.Clamp(pressureSamples+(low?1:-1),0,3);resourcePressure=pressureSamples>=2||(resourcePressure&&pressureSamples>0);bool battery=Enabled("batterySaver")&&Forms.SystemInformation.PowerStatus.PowerLineStatus==Forms.PowerLineStatus.Offline;bool reduced=Enabled("smartPerformance")&&(resourcePressure||(Enabled("gamingReduction")&&gameRunning)||battery);audioTimer.Interval=TimeSpan.FromMilliseconds(reduced?450:profile==0?350:profile==1?220:180);performance.Text=$"Eclipse CPU: {cpu:0.0}% · RAM: {sample.ram/1048576.0:0} MB\nAvailable system RAM: {sample.available/1073741824.0:0.0} GB\n"+(reduced?"Reduced activity active":"Normal activity");}catch{performance.Text="Resource readings unavailable.";}finally{perfBusy=false;}};
-  perfTimer.Start();window.Closed+=(_,_)=>perfTimer.Stop();
+  var telemetry=new SystemTelemetry();
+  bool perfBusy=false,wasMonitoring=false;int pressureSamples=0;
+  void UpdateActivityBudget(){
+   batteryReduced=Enabled("batterySaver")&&Forms.SystemInformation.PowerStatus.PowerLineStatus==Forms.PowerLineStatus.Offline;
+   bool reduced=manualSafeMode||batteryReduced||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure);
+   var audioTimerInterval=TimeSpan.FromMilliseconds(reduced?550:profile==0?350:profile==1?220:180);if(audioTimer.Interval!=audioTimerInterval)audioTimer.Interval=audioTimerInterval;
+   var metadataTimerInterval=TimeSpan.FromSeconds(reduced?3:1);if(metadataTimer.Interval!=metadataTimerInterval)metadataTimer.Interval=metadataTimerInterval;
+   var volumeSyncTimerInterval=TimeSpan.FromMilliseconds(reduced?180:50);if(volumeSyncTimer.Interval!=volumeSyncTimerInterval)volumeSyncTimer.Interval=volumeSyncTimerInterval;
+   var interval=TimeSpan.FromSeconds(hardware.IsVisible&&!manualSafeMode?(reduced?10:5):15);if(perfTimer.Interval!=interval)perfTimer.Interval=interval;
+  }
+  async System.Threading.Tasks.Task RefreshPerformance(){
+   if(perfBusy)return;
+   UpdateActivityBudget();
+   bool monitor=Enabled("resourceMonitor")&&!manualSafeMode;
+   if(!monitor){
+    if(wasMonitoring){telemetry.Reset();pressureSamples=0;resourcePressure=false;wasMonitoring=false;}
+    if(hardware.IsVisible){cpuCard.Clear("Paused");ramCard.Clear("Paused");performance.Text=manualSafeMode?"Safe mode: automatic resource readings paused.":"Resource monitoring disabled.";}
+    UpdateActivityBudget();return;
+   }
+   if(!hardware.IsVisible&&!Enabled("smartPerformance")){if(wasMonitoring){telemetry.Reset();wasMonitoring=false;}return;}
+   perfBusy=true;
+   try{
+    var sample=await System.Threading.Tasks.Task.Run(telemetry.Read);
+    wasMonitoring=true;
+    if(manualSafeMode||!Enabled("resourceMonitor"))return;
+    bool low=sample.TotalMemory>0&&(sample.AvailableMemory<1536UL*1024*1024||sample.MemoryPercent>=94);
+    bool highCpu=sample.SystemCpu>=90;
+    pressureSamples=Math.Clamp(pressureSamples+((low||highCpu)?1:-1),0,3);
+    resourcePressure=pressureSamples>=2||(resourcePressure&&pressureSamples>0);
+    UpdateActivityBudget();
+    if(!hardware.IsVisible)return;
+    string cpu=sample.SystemCpu is double c?$"{c:0}%":"Measuring…";
+    string ownCpu=sample.ProcessCpu is double own?$"{own:0.0}%":"Measuring…";
+    cpuCard.Add(sample.SystemCpu,cpu);
+    ramCard.Add(sample.MemoryPercent,sample.MemoryPercent is double m?$"{m:0}% · {(sample.TotalMemory-Math.Min(sample.TotalMemory,sample.AvailableMemory))/1073741824.0:0.0} / {sample.TotalMemory/1073741824.0:0.0} GB":"Unavailable");
+    bool reduced=manualSafeMode||batteryReduced||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure);
+    performance.Text=$"Eclipse CPU: {ownCpu} · RAM: {sample.WorkingSet/1048576.0:0} MB\n"+(reduced?"Reduced activity active":"Normal activity")+$" · Last reading {DateTime.Now:h:mm:ss tt}";
+   }catch{if(hardware.IsVisible){cpuCard.Clear("Unavailable");ramCard.Clear("Unavailable");performance.Text="Resource readings unavailable.";}}
+   finally{perfBusy=false;}
+  }
+  refreshBudget=UpdateActivityBudget;
+  safeToggle.Checked+=async (_,_)=>await RefreshPerformance();safeToggle.Unchecked+=async (_,_)=>await RefreshPerformance();
+  perfTimer.Tick+=async (_,_)=>await RefreshPerformance();
+  hardware.IsVisibleChanged+=async (_,_)=>{if(hardware.IsVisible)await RefreshPerformance();else{cpuCard.Clear("Waiting for readings");ramCard.Clear("Waiting for readings");UpdateActivityBudget();}};
+  UpdateActivityBudget();perfTimer.Start();window.Closed+=(_,_)=>perfTimer.Stop();
   EventHandler render=(_,_)=>{
    if(!window.IsVisible)return;
    double now=visualClock.Elapsed.TotalSeconds,dt=now-lastFrame;
-   if(dt<((manualSafeMode||stabilityStage>0)?.066:((profile==0||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure))?.033:isExpanded?.016:.033)))return;
+   if(dt<((manualSafeMode||stabilityStage>0)?.066:((profile==0||batteryReduced||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure))?.033:isExpanded?.016:.033)))return;
    var desiredBackground=Enabled("glass")&&!manualSafeMode&&stabilityStage<2?glass:Brushes.Black as Brush;if(bubble.Background!=desiredBackground)bubble.Background=desiredBackground;if(!Enabled("adaptive")&&accent.Color!=Color.FromRgb(30,215,96))accent.Color=Color.FromRgb(30,215,96);double visualOpacity=Enabled("visualizer")&&!manualSafeMode&&stabilityStage<2?1:0;if(bars.Opacity!=visualOpacity)bars.Opacity=expandedBars.Opacity=visualOpacity;lastFrame=now;if(visualOpacity==0)return;
    dt=Math.Min(dt,.1);
    level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
@@ -524,7 +572,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   hide.Click+=(_,_)=>window.Hide(); exit.Click+=(_,_)=>app.Shutdown();
   window.Closed+=(_,_)=>{audioTimer.Stop();seekTimer.Stop();volumeSyncTimer.Stop();app.Shutdown();};
   if (Array.Exists(args,a=>a=="--smoke-test")) {
-   window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}; timer.Start(); };
+   window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); SelectTab(2); ShowSection(2); cpuCard.Add(50,"50%"); ramCard.Add(75,"75%"); var finish=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};finish.Tick+=(_,_)=>{finish.Stop();exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};finish.Start();}; timer.Start(); };
   }
   window.Show();
   var healthTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
