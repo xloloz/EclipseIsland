@@ -12,11 +12,32 @@ internal static class Program {
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-  var window = new Window { Title="Eclipse Island Alpha", Width=480, Height=280, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
+  var window = new Window { Title="Eclipse Island Alpha", Width=480, Height=340, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
   var area=SystemParameters.WorkArea;
   window.Left=area.Left+(area.Width-window.Width)/2; window.Top=area.Top+8;
-  var panel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center };
-  panel.Children.Add(new TextBlock { Text="Eclipse Island  •  Alpha 3.7", Foreground=Brushes.White, FontSize=15, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(12) });
+  var panel=new StackPanel { Height=48, Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center };
+  var compactTitle=new TextBlock { Text="Spotify", Foreground=Brushes.White, FontSize=13, Width=150, TextTrimming=TextTrimming.CharacterEllipsis, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(8) };
+  var compactArt=new Image{Width=30,Height=30,Stretch=Stretch.UniformToFill};
+  panel.Children.Add(new Border{CornerRadius=new CornerRadius(6),Child=compactArt,ClipToBounds=true});panel.Children.Add(compactTitle);
+  using var bridge=new SpotifyBridge();
+  var art=new Image{Width=64,Height=64,Stretch=Stretch.UniformToFill};
+  var song=new TextBlock{Text="Spotify",FontSize=18,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextTrimming=TextTrimming.CharacterEllipsis,Width=290};
+  var artist=new TextBlock{Foreground=Brushes.Silver,FontSize=12,Width=290,TextTrimming=TextTrimming.CharacterEllipsis};
+  var info=new StackPanel{Margin=new Thickness(12,0,0,0),VerticalAlignment=VerticalAlignment.Center};info.Children.Add(song);info.Children.Add(artist);
+  var trackRow=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(22,8,22,6)};trackRow.Children.Add(art);trackRow.Children.Add(info);
+  var progress=new Slider{Minimum=0,Maximum=1,Width=380,IsMoveToPointEnabled=true};
+  var time=new TextBlock{Foreground=Brushes.Silver,FontSize=11,HorizontalAlignment=HorizontalAlignment.Center};
+  var timeline=new StackPanel();timeline.Children.Add(progress);timeline.Children.Add(time);
+  bool updatingProgress=false;
+  progress.ValueChanged+=(_,_)=>{if(!updatingProgress&&progress.IsMouseCaptureWithin)bridge.Control("seek",progress.Value);};
+  progress.PreviewMouseLeftButtonUp+=(_,_)=>bridge.Control("seek",progress.Value);
+  string artUrl="";
+  Button? playButton=null;
+  void Round(Button b,bool primary=false){
+   var template=new ControlTemplate(typeof(Button));
+   var border=new FrameworkElementFactory(typeof(Border));border.SetValue(Border.CornerRadiusProperty,new CornerRadius(22));border.SetValue(Border.BackgroundProperty,primary?Brushes.White:new SolidColorBrush(Color.FromRgb(36,36,40)));
+   var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);border.AppendChild(presenter);template.VisualTree=border;b.Template=template;b.Width=primary?44:38;b.Height=primary?44:32;b.Foreground=primary?Brushes.Black:Brushes.White;
+  }
   var hide=new Button { Content="Hide", Margin=new Thickness(5), Padding=new Thickness(8) };
   var exit=new Button { Content="Exit", Margin=new Thickness(5), Padding=new Thickness(8) };
   var bars=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Center };
@@ -26,13 +47,12 @@ internal static class Program {
   var mediaPanel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, Opacity=0, IsHitTestVisible=false };
   foreach(var item in new (string label,byte key)[]{("⏮",0xB1),("▶ / Ⅱ",0xB3),("⏭",0xB0)}) {
    var control=new Button { Content=item.label, Foreground=Brushes.White, Background=new SolidColorBrush(Color.FromRgb(42,42,48)), BorderThickness=new Thickness(0), Margin=new Thickness(3), Padding=new Thickness(8) };
-   byte key=item.key; control.Click+=(_,_)=>Media(key); mediaPanel.Children.Add(control);
+   byte key=item.key; Round(control,key==0xB3);if(key==0xB3){playButton=control;control.Content="▶";} control.Click+=(_,_)=>{if(!bridge.Control(key==0xB1?"previous":key==0xB0?"next":"toggle"))Media(key);}; mediaPanel.Children.Add(control);
   }
   using var devices=new MMDeviceEnumerator();
   var volume=new Slider { Minimum=0,Maximum=100,Width=220,Margin=new Thickness(8),Foreground=new SolidColorBrush(Color.FromRgb(30,215,96)),IsMoveToPointEnabled=true };
   var volumeText=new TextBlock { Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Text="Volume" };
   var volumeRow=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center };volumeRow.Children.Add(volume);volumeRow.Children.Add(volumeText);
-  using var bridge=new SpotifyBridge();
   bool syncing=false;
   void SpotifySessions(Action<AudioSessionControl> action) {
    foreach(var endpoint in devices.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active)) {
@@ -52,9 +72,9 @@ internal static class Program {
   volume.PreviewMouseWheel+=(_,e)=>{volume.Value=Math.Clamp(volume.Value+(e.Delta>0?2:-2),0,100);e.Handled=true;};
   var audioTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(100) };
   double level=0;int tick=0;
-  audioTimer.Tick+=(_,_)=>{try{double peak=0;float actual=0;int count=0;SpotifySessions(s=>{peak=Math.Max(peak,s.AudioMeterInformation.MasterPeakValue);actual=s.SimpleAudioVolume.Volume;count++;});level=level*.65+peak*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));bool linked=bridge.Read(out double spotifyVolume);if(linked)actual=(float)spotifyVolume;volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(tick%5==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
+  audioTimer.Tick+=(_,_)=>{try{double peak=0;float actual=0;int count=0;SpotifySessions(s=>{peak=Math.Max(peak,s.AudioMeterInformation.MasterPeakValue);actual=s.SimpleAudioVolume.Volume;count++;});level=level*.65+peak*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));bool linked=bridge.Read(out double spotifyVolume);if(linked){actual=(float)spotifyVolume;var t=bridge.NowPlaying;compactTitle.Text=song.Text=t.Title;artist.Text=t.Artist;if(playButton!=null)playButton.Content=t.Playing?"Ⅱ":"▶";if(!progress.IsMouseCaptureWithin){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage(uri);art.Source=compactArt.Source=bitmap;}catch{}}}volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(tick%5==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
   audioTimer.Start();
-  var content=new StackPanel { VerticalAlignment=VerticalAlignment.Center }; content.Children.Add(panel); content.Children.Add(mediaPanel); content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
+  var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel); content.Children.Add(trackRow);content.Children.Add(timeline); content.Children.Add(mediaPanel);trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;
   var bubble=new Border { Width=320, Height=48, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
@@ -63,12 +83,13 @@ internal static class Program {
   void Expand(bool expanded) {
    if(isExpanded==expanded) return;
    isExpanded=expanded;
-   double width=expanded?460:320, height=expanded?150:48;
+   double width=expanded?460:320, height=expanded?290:48;
    var duration=new Duration(TimeSpan.FromMilliseconds(expanded?420:360));
    var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
    bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Height,height,duration){EasingFunction=ease});
    if(expanded) mediaPanel.Visibility=Visibility.Visible;
+   trackRow.Visibility=timeline.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
    volumeRow.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
    mediaPanel.IsHitTestVisible=expanded;
    var fade=new System.Windows.Media.Animation.DoubleAnimation(expanded?1:0,new Duration(TimeSpan.FromMilliseconds(220)));
