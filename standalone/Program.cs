@@ -17,7 +17,11 @@ internal static class Program {
   var exit=new Button { Content="Exit", Margin=new Thickness(5), Padding=new Thickness(8) };
   panel.Children.Add(hide); panel.Children.Add(exit);
   foreach(var b in new[]{hide,exit}) { b.Background=new SolidColorBrush(Color.FromRgb(42,42,48)); b.Foreground=Brushes.White; b.BorderThickness=new Thickness(0); b.Visibility=Visibility.Collapsed; }
+  bool isExpanded=false;
+  var collapseTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(300) };
   void Expand(bool expanded) {
+   if(isExpanded==expanded) return;
+   isExpanded=expanded;
    hide.Visibility=exit.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
    double width=expanded?460:320, height=expanded?90:48;
    var duration=new Duration(TimeSpan.FromMilliseconds(180));
@@ -25,8 +29,10 @@ internal static class Program {
    window.BeginAnimation(Window.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(height,duration));
    window.BeginAnimation(Window.LeftProperty,new System.Windows.Media.Animation.DoubleAnimation(area.Left+(area.Width-width)/2,duration));
   }
-  window.MouseEnter+=(_,_)=>Expand(true);
-  window.MouseLeave+=(_,_)=>Expand(false);
+  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(!window.IsMouseOver) Expand(false); };
+  window.MouseEnter+=(_,_)=> { collapseTimer.Stop(); Expand(true); };
+  window.MouseLeave+=(_,_)=> { collapseTimer.Stop(); collapseTimer.Start(); };
+  window.Deactivated+=(_,_)=> { if(!window.IsMouseOver) { collapseTimer.Stop(); collapseTimer.Start(); } };
   window.Content=new Border { Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=panel };
   using var tray=new Forms.NotifyIcon { Icon=System.Drawing.SystemIcons.Application, Text="Eclipse Island Alpha", Visible=true };
   using var menu=new Forms.ContextMenuStrip();
