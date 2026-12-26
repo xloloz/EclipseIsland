@@ -1,6 +1,10 @@
 # Eclipse Island roadmap
 
-## V6.1.0 — Premium Experience
+## V6.1.0 — Standalone Premium Experience
+- Prioritize native Windows executable independent of Rainmeter; require feature parity and migration tests before stable release.
+- Add explicit Hide, Restart and Exit controls in the island and system tray; Exit stops only Eclipse-owned processes and suppresses automatic relaunch until explicitly started.
+- Preserve signed updater trust and settings; migrate only Eclipse-owned Rainmeter skins after successful standalone installation. Never uninstall Rainmeter or unrelated skins automatically.
+- Provide startup toggle, dedicated installer and uninstaller, and test clean installation on Windows without Rainmeter.
 - Preserve existing features and settings; keep Discord diagnostics/activity removed.
 - Refine music controls, album colors, compact visualizer and animations.
 - Reduce idle polling and unnecessary helper processes.
@@ -16,7 +20,7 @@ Frame-time and FPS telemetry, game profiles, session reports and reversible sett
 ## V6.4.0 — Customization Studio
 Themes, layout editor, per-monitor appearance and preset import/export.
 
-## V7.0 — Standalone
+## V7.0 — Standalone refinement
 Prototype independent Windows application with tray exit, startup controls, native media integration, signed updates and migration from Rainmeter. Keep existing release channel working until parity is tested.
 
 ## Release gates
