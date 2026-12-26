@@ -34,10 +34,61 @@ internal static class Program {
    catch{System.IO.File.Replace(backup,target,null,true);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false});}
   }catch(Exception ex){System.Windows.MessageBox.Show("Eclipse update could not be installed: "+ex.Message);}
  }
+ static async System.Threading.Tasks.Task VerifyDeviceLicense(string licensePath,string entered=""){
+    var scope=System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1");
+    string license=entered;
+    if(string.IsNullOrEmpty(license)){if(!System.IO.File.Exists(licensePath)){throw new InvalidOperationException("Enter your individual beta license.");}var clear=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(licensePath),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);try{license=System.Text.Encoding.UTF8.GetString(clear);}finally{Array.Clear(clear,0,clear.Length);}}
+    if(!System.Text.RegularExpressions.Regex.IsMatch(license,@"\A[a-f0-9]{64}\z")){throw new InvalidOperationException("Invalid license format.");}
+    var publicKey=await System.Threading.Tasks.Task.Run(()=>Convert.ToBase64String(DeviceIdentity.ExportPublicKey()));
+    using var handler=new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false};
+    using var client=new System.Net.Http.HttpClient(handler){Timeout=TimeSpan.FromSeconds(15)};
+    const string server="https://eclipse-licensing.monzterrocks.workers.dev";
+    async System.Threading.Tasks.Task<System.Text.Json.JsonDocument> Post(string route,object payload){
+     using var content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(payload),System.Text.Encoding.UTF8,"application/json");
+     using var response=await client.PostAsync(server+route,content);
+     response.EnsureSuccessStatusCode();
+     return System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    }
+    using var challenge=await Post("/challenge",new{license,publicKey});
+    var id=challenge.RootElement.GetProperty("id").GetString()??"";
+    var nonce=Convert.FromHexString(challenge.RootElement.GetProperty("nonce").GetString()??"");
+    if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[a-fA-F0-9]{64}\z")||nonce.Length!=32)throw new InvalidOperationException();
+    var signature=await System.Threading.Tasks.Task.Run(()=>Convert.ToBase64String(DeviceIdentity.SignChallenge(nonce)));
+    using var result=await Post("/activate",new{id,signature});
+    if(!result.RootElement.GetProperty("active").GetBoolean())throw new InvalidOperationException();
+    if(!string.IsNullOrEmpty(entered)){System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(licensePath)!);var clear=System.Text.Encoding.UTF8.GetBytes(license);try{System.IO.File.WriteAllBytes(licensePath,System.Security.Cryptography.ProtectedData.Protect(clear,scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));}finally{Array.Clear(clear,0,clear.Length);}}
+
+ }
+ static bool RequireLicense(string[] args){
+  var path=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","license-v1.dat");
+  var gate=new Window{Title="Eclipse Island | Activation",Width=460,Height=320,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=new SolidColorBrush(Color.FromRgb(22,22,28)),Foreground=Brushes.White};
+  var body=new StackPanel{Margin=new Thickness(28)};gate.Content=body;
+  body.Children.Add(new TextBlock{Text="Activate Eclipse Island",FontSize=25,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White});
+  body.Children.Add(new TextBlock{Text="An active device-bound license is required. Enter your key once; future launches verify it automatically.",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Silver,Margin=new Thickness(0,12,0,12)});
+  var input=new PasswordBox{MaxLength=64,Height=32,Background=new SolidColorBrush(Color.FromRgb(40,40,48)),Foreground=Brushes.White};body.Children.Add(input);
+  var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Silver,Margin=new Thickness(0,10,0,10)};body.Children.Add(status);
+  var activate=new Button{Content="Activate / retry saved license",Height=34};body.Children.Add(activate);
+  var quit=new Button{Content="Exit",Height=30,Margin=new Thickness(0,8,0,0)};body.Children.Add(quit);quit.Click+=(_,_)=>gate.Close();
+  bool busy=false,closed=false;gate.Closed+=(_,_)=>closed=true;
+  async System.Threading.Tasks.Task Check(){
+   if(busy||closed)return;busy=true;activate.IsEnabled=false;input.IsEnabled=false;status.Text="Verifying securely…";
+   string entered=input.Password.Trim();input.Clear();
+   try{await VerifyDeviceLicense(path,entered);if(!closed)gate.DialogResult=true;}
+   catch(System.Net.Http.HttpRequestException ex){status.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected. Check expiration, revocation or device binding.":"License server unavailable. Retry when connected.";}
+   catch(Exception ex){status.Text=ex is InvalidOperationException&&ex.Message=="Enter your individual beta license."?ex.Message:"Verification failed. Check your license, connection and TPM.";}
+   finally{busy=false;activate.IsEnabled=true;input.IsEnabled=true;}
+  }
+  activate.Click+=async (_,_)=>await Check();
+  gate.Loaded+=async (_,_)=>{
+   if(args.Length==2&&args[0]=="--update-health"&&args[1].StartsWith("Local\\EclipseHealth-",StringComparison.Ordinal)){try{using var signal=System.Threading.EventWaitHandle.OpenExisting(args[1]);signal.Set();}catch{}}
+   if(System.IO.File.Exists(path))await Check();else status.Text="Enter your individual beta license.";
+  };
+  return gate.ShowDialog()==true;
+ }
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
-  if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();}
+  if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();return;}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   int startupDelay=10;try{using var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\EclipseIsland");startupDelay=Math.Clamp((int)(k?.GetValue("StartupDelay")??10),0,60);}catch{}
@@ -64,6 +115,7 @@ internal static class Program {
 </ResourceDictionary>
 """);app.Resources.MergedDictionaries.Add(darkResources);
 
+  if(!RequireLicense(args)){app.Shutdown();return;}
   var window = new Window { Title="Eclipse Island Alpha", Width=740, Height=410, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
   var area=SystemParameters.WorkArea;
   window.Left=area.Left+(area.Width-window.Width)/2; window.Top=area.Top+8;
@@ -403,43 +455,22 @@ internal static class Program {
   var scanSecurity=new Button{Content="Check firewall profiles",Width=180,Margin=new Thickness(0,4,0,4)};Round(scanSecurity);security.Children.Add(scanSecurity);
   scanSecurity.Click+=async (_,_)=>{scanSecurity.IsEnabled=false;try{firewallStatus.Text=await System.Threading.Tasks.Task.Run(()=>{object? policy=null;try{var type=Type.GetTypeFromProgID("HNetCfg.FwPolicy2");if(type==null)return "Firewall provider unavailable.";policy=Activator.CreateInstance(type);if(policy==null)return "Firewall provider unavailable.";dynamic fw=policy;var result=new System.Text.StringBuilder();foreach(var profileInfo in new[]{(1,"Domain"),(2,"Private"),(4,"Public")}){bool enabled=fw.FirewallEnabled[profileInfo.Item1];result.AppendLine(profileInfo.Item2+": "+(enabled?"Enabled":"Disabled"));}return result.ToString();}finally{if(policy!=null&&System.Runtime.InteropServices.Marshal.IsComObject(policy))System.Runtime.InteropServices.Marshal.FinalReleaseComObject(policy);}});}catch{firewallStatus.Text="Firewall status unavailable. Check Windows Security.";}finally{scanSecurity.IsEnabled=true;}};
   foreach(var item in new[]{("Open Windows Security","windowsdefender:"),("Open firewall settings","ms-settings:windowsdefender")}){var launchSecurity=new Button{Content=item.Item1,Width=180,Margin=new Thickness(0,4,0,4)};Round(launchSecurity);security.Children.Add(launchSecurity);launchSecurity.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.Item2){UseShellExecute=true});}catch{firewallStatus.Text="Could not open Windows settings.";}};}
-  security.Children.Add(new TextBlock{Text="Device licensing · beta preview",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
-  var deviceStatus=new TextBlock{Text="Device identity not initialized. License enforcement is not active.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(deviceStatus);
+  security.Children.Add(new TextBlock{Text="Device licensing · required",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
+  var deviceStatus=new TextBlock{Text="License verified at startup.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(deviceStatus);
   var deviceCheck=new Button{Content="Initialize secure device identity",Width=260,Margin=new Thickness(0,4,0,4)};Round(deviceCheck);security.Children.Add(deviceCheck);
   var identityStatus=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(identityStatus);
-  deviceCheck.Click+=async (_,_)=>{deviceCheck.IsEnabled=false;try{identityStatus.Text="Checking TPM-backed identity…";var fingerprint=await System.Threading.Tasks.Task.Run(()=>DeviceIdentity.GetFingerprint());identityStatus.Text="Device identity ready: "+fingerprint.Substring(0,16)+"…";}catch{identityStatus.Text="TPM-backed identity unavailable. No license restriction applied.";}finally{deviceCheck.IsEnabled=true;}};
+  deviceCheck.Click+=async (_,_)=>{deviceCheck.IsEnabled=false;try{identityStatus.Text="Checking TPM-backed identity…";var fingerprint=await System.Threading.Tasks.Task.Run(()=>DeviceIdentity.GetFingerprint());identityStatus.Text="Device identity ready: "+fingerprint.Substring(0,16)+"…";}catch{identityStatus.Text="TPM-backed identity unavailable.";}finally{deviceCheck.IsEnabled=true;}};
   var licensePath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"license-v1.dat");
   var licenseInput=new PasswordBox{Foreground=Brushes.White,Background=new SolidColorBrush(Color.FromRgb(36,36,42)),Margin=new Thickness(0,4,0,4),MaxLength=64};
-  security.Children.Add(new TextBlock{Text="Enter your individual beta license once. This preview verifies access but does not restrict startup.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
+  security.Children.Add(new TextBlock{Text="Your saved license is required. Verify it again or enter a replacement license.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
   security.Children.Add(licenseInput);
   var activateLicense=new Button{Content="Activate / verify license",Width=260,Margin=new Thickness(0,4,0,4)};Round(activateLicense);security.Children.Add(activateLicense);
   bool licenseBusy=false;
   async System.Threading.Tasks.Task VerifyLicense(string entered=""){
    if(licenseBusy)return;licenseBusy=true;activateLicense.IsEnabled=false;deviceStatus.Text="Verifying license…";
    try{
-    var scope=System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1");
-    string license=entered;
-    if(string.IsNullOrEmpty(license)){if(!System.IO.File.Exists(licensePath)){deviceStatus.Text="No saved license. Enter your beta license.";return;}var clear=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(licensePath),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);try{license=System.Text.Encoding.UTF8.GetString(clear);}finally{Array.Clear(clear,0,clear.Length);}}
-    if(!System.Text.RegularExpressions.Regex.IsMatch(license,@"\A[a-f0-9]{64}\z")){deviceStatus.Text="Invalid license format.";return;}
-    var publicKey=await System.Threading.Tasks.Task.Run(()=>Convert.ToBase64String(DeviceIdentity.ExportPublicKey()));
-    using var handler=new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false};
-    using var client=new System.Net.Http.HttpClient(handler){Timeout=TimeSpan.FromSeconds(15)};
-    const string server="https://eclipse-licensing.monzterrocks.workers.dev";
-    async System.Threading.Tasks.Task<System.Text.Json.JsonDocument> Post(string route,object payload){
-     using var content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(payload),System.Text.Encoding.UTF8,"application/json");
-     using var response=await client.PostAsync(server+route,content);
-     response.EnsureSuccessStatusCode();
-     return System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-    }
-    using var challenge=await Post("/challenge",new{license,publicKey});
-    var id=challenge.RootElement.GetProperty("id").GetString()??"";
-    var nonce=Convert.FromHexString(challenge.RootElement.GetProperty("nonce").GetString()??"");
-    if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[a-fA-F0-9]{64}\z")||nonce.Length!=32)throw new InvalidOperationException();
-    var signature=await System.Threading.Tasks.Task.Run(()=>Convert.ToBase64String(DeviceIdentity.SignChallenge(nonce)));
-    using var result=await Post("/activate",new{id,signature});
-    if(!result.RootElement.GetProperty("active").GetBoolean())throw new InvalidOperationException();
-    if(!string.IsNullOrEmpty(entered)){var clear=System.Text.Encoding.UTF8.GetBytes(license);try{System.IO.File.WriteAllBytes(licensePath,System.Security.Cryptography.ProtectedData.Protect(clear,scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));}finally{Array.Clear(clear,0,clear.Length);}}
-    deviceStatus.Text="License verified online. Device signature accepted. Preview enforcement is off.\nLast verified: "+DateTime.Now.ToString("g");
+    await VerifyDeviceLicense(licensePath,entered);
+    deviceStatus.Text="License verified online. Device signature accepted. License enforcement is active.\nLast verified: "+DateTime.Now.ToString("g");
    }catch(System.Net.Http.HttpRequestException ex){deviceStatus.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected: check expiration, revocation or device binding.":"License service unavailable or request rejected. Verification not confirmed.";}
    catch{deviceStatus.Text="License verification failed. Check TPM availability and try again.";}
    finally{licenseBusy=false;activateLicense.IsEnabled=true;}
@@ -447,8 +478,8 @@ internal static class Program {
   activateLicense.Click+=async (_,_)=>{var entered=licenseInput.Password.Trim();licenseInput.Clear();await VerifyLicense(entered);};
   if(!Array.Exists(args,a=>a=="--smoke-test")){
    var licenseTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};
-   licenseTimer.Tick+=async (_,_)=>{if(System.IO.File.Exists(licensePath))await VerifyLicense();};
-   window.Loaded+=async (_,_)=>{licenseTimer.Start();if(System.IO.File.Exists(licensePath))await VerifyLicense();};
+   licenseTimer.Tick+=async (_,_)=>{if(licenseBusy)return;licenseBusy=true;try{await VerifyDeviceLicense(licensePath);deviceStatus.Text="License verified online. Last verified: "+DateTime.Now.ToString("g");}catch{app.Shutdown();}finally{licenseBusy=false;}};
+   window.Loaded+=(_,_)=>licenseTimer.Start();
    window.Closed+=(_,_)=>licenseTimer.Stop();
   }
   security.Children.Add(new TextBlock{Text="Owner Control Center · secure web administration",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
