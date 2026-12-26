@@ -1,0 +1,1 @@
+Authorized version-only automatic publishing test for 6.0.3, from the tested 6.0.1 installer baseline.
