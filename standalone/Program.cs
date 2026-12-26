@@ -47,11 +47,11 @@ internal static class Program {
   var compactArt=new Image{Width=30,Height=30,Stretch=Stretch.UniformToFill};
   panel.Children.Add(new Border{CornerRadius=new CornerRadius(6),Child=compactArt,ClipToBounds=true});panel.Children.Add(compactTitle);
   using var bridge=new SpotifyBridge();
-  var art=new Image{Width=60,Height=60,Stretch=Stretch.UniformToFill};
+  var art=new Image{Width=72,Height=72,Stretch=Stretch.UniformToFill};
   var song=new TextBlock{Text="Spotify",FontSize=18,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextTrimming=TextTrimming.CharacterEllipsis,Width=210};
   var artist=new TextBlock{Foreground=Brushes.Silver,FontSize=14,Width=210,TextTrimming=TextTrimming.CharacterEllipsis};
   var info=new StackPanel{Margin=new Thickness(12,0,0,0),VerticalAlignment=VerticalAlignment.Center};info.Children.Add(song);info.Children.Add(artist);
-  var trackRow=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(4,4,4,4)};trackRow.Children.Add(art);trackRow.Children.Add(info);
+  var trackRow=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(4,4,4,4)};trackRow.Children.Add(new Border{CornerRadius=new CornerRadius(12),ClipToBounds=true,Child=art});trackRow.Children.Add(info);
   var accent=new SolidColorBrush(Color.FromRgb(30,215,96));
   Color BrightAccent(byte r,byte g,byte b){double max=Math.Max(r,Math.Max(g,b));if(max<1)return Color.FromRgb(180,180,190);double scale=235/max;return Color.FromRgb((byte)Math.Clamp(r*scale,85,255),(byte)Math.Clamp(g*scale,85,255),(byte)Math.Clamp(b*scale,85,255));}
   UIElement MediaIcon(byte key,bool playing=false){
@@ -164,8 +164,24 @@ internal static class Program {
   var prefs=new System.Collections.Generic.Dictionary<string,bool>();
   try{prefs=System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string,bool>>(System.IO.File.ReadAllText(prefPath))??prefs;}catch{}
   bool Enabled(string key)=>!prefs.TryGetValue(key,out bool value)||value;
+  void SavePrefs(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}}
   var options=new StackPanel();
-  void Option(string key,string label){var box=new CheckBox{Content=label,Foreground=Brushes.White,IsChecked=Enabled(key),Margin=new Thickness(0,4,0,4)};box.Click+=(_,_)=>{prefs[key]=box.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};options.Children.Add(box);}
+  var appearance=new StackPanel();var hardware=new StackPanel();
+  int profile=1;bool scanned=false;ulong memoryBytes=0;
+  var specs=new TextBlock{Foreground=Brushes.Silver,Text="Scanning local hardware…",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
+  hardware.Children.Add(specs);
+  var mode=new ComboBox{Margin=new Thickness(0,4,0,8)};foreach(var name in new[]{"Automatic","Lightweight","Balanced","Performance"})mode.Items.Add(name);
+  mode.SelectedIndex=prefs.TryGetValue("profileLight",out var light)&&light?1:prefs.TryGetValue("profileBalanced",out var balanced)&&balanced?2:prefs.TryGetValue("profileFast",out var fast)&&fast?3:0;
+  hardware.Children.Add(mode);
+  void ApplyProfile(){profile=mode.SelectedIndex>0?mode.SelectedIndex-1:!scanned?0:memoryBytes<12UL*1024*1024*1024||Environment.ProcessorCount<6?0:memoryBytes>=24UL*1024*1024*1024&&Environment.ProcessorCount>=12?2:1;audioTimer.Interval=TimeSpan.FromMilliseconds(profile==0?350:profile==1?220:180);}
+  mode.SelectionChanged+=(_,_)=>{prefs["profileLight"]=mode.SelectedIndex==1;prefs["profileBalanced"]=mode.SelectedIndex==2;prefs["profileFast"]=mode.SelectedIndex==3;SavePrefs();ApplyProfile();};
+  async System.Threading.Tasks.Task ScanHardware(){try{var result=await System.Threading.Tasks.Task.Run(()=>{using var key=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");string cpu=key?.GetValue("ProcessorNameString")?.ToString()?.Trim()??"Unknown CPU";ulong ram=new Microsoft.VisualBasic.Devices.ComputerInfo().TotalPhysicalMemory;return (cpu,ram);});memoryBytes=result.ram;scanned=true;specs.Text=result.cpu+"\n"+Environment.ProcessorCount+" logical processors · "+(memoryBytes/1073741824.0).ToString("0.#")+" GB RAM\n"+Environment.OSVersion.VersionString+"\nGraphics capability tier: "+(RenderCapability.Tier>>16);ApplyProfile();}catch{specs.Text="Hardware scan unavailable; conservative defaults active.";}}
+  var rescan=new Button{Content="Rescan hardware",Margin=new Thickness(0,4,0,4)};Round(rescan);rescan.Width=160;rescan.Click+=async (_,_)=>await ScanHardware();hardware.Children.Add(rescan);
+  window.Loaded+=async (_,_)=>await ScanHardware();ApplyProfile();
+  void Option(string key,string label,StackPanel? target=null){var toggle=new Button{Height=32,Background=Brushes.Transparent,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(0)};var row=new DockPanel();var track=new Border{Width=36,Height=20,CornerRadius=new CornerRadius(10),VerticalAlignment=VerticalAlignment.Center};var thumb=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=Brushes.White,Margin=new Thickness(3)};track.Child=thumb;DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);row.Children.Add(new TextBlock{Text=label,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center});toggle.Content=row;void Refresh(){bool on=Enabled(key);track.Background=new SolidColorBrush(on?Color.FromRgb(35,170,100):Color.FromRgb(65,65,72));thumb.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}toggle.Click+=(_,_)=>{prefs[key]=!Enabled(key);SavePrefs();Refresh();};Refresh();(target??options).Children.Add(toggle);}
+  Option("adaptive","Album artwork colors",appearance);
+  Option("glass","Adaptive gradient",appearance);
+  Option("visualizer","Music visualizer",appearance);
   Option("autoCheck","Automatically check for updates");
   Option("autoDownload","Automatically download updates");
   Option("autoInstall","Automatically install when idle");
@@ -233,7 +249,7 @@ internal static class Program {
   if(!Array.Exists(args,a=>a=="--smoke-test")){var initialCheck=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};initialCheck.Tick+=async (_,_)=>{initialCheck.Stop();if(Enabled("autoCheck"))await CheckUpdate();};initialCheck.Start();window.Closed+=(_,_)=>initialCheck.Stop();}
   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(hide);actions.Children.Add(exit);settingsPage.Children.Add(actions);hide.Width=110;exit.Width=110;
   var updateSection=new StackPanel();while(settingsPage.Children.Count>1){var child=settingsPage.Children[1];settingsPage.Children.RemoveAt(1);updateSection.Children.Add(child);}updateSection.Children.Remove(actions);updateSection.Children.Insert(0,options);
-  var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(actions);var categories=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};foreach(var name in new[]{"General","Updates"}){var b=new Button{Content=name,Margin=new Thickness(4)};Round(b);b.Width=100;b.Click+=(_,_)=>{generalSection.Visibility=name=="General"?Visibility.Visible:Visibility.Collapsed;updateSection.Visibility=name=="Updates"?Visibility.Visible:Visibility.Collapsed;};categories.Children.Add(b);}settingsPage.Children.Add(categories);var settingsBody=new StackPanel();settingsBody.Children.Add(generalSection);settingsBody.Children.Add(updateSection);generalSection.Visibility=Visibility.Collapsed;settingsPage.Children.Add(new ScrollViewer{Content=settingsBody,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+  var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(actions);var categories=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};foreach(var name in new[]{"General","Updates","Appearance","Hardware"}){var b=new Button{Content=name,Margin=new Thickness(4)};Round(b);b.Width=94;b.Click+=(_,_)=>{generalSection.Visibility=name=="General"?Visibility.Visible:Visibility.Collapsed;updateSection.Visibility=name=="Updates"?Visibility.Visible:Visibility.Collapsed;appearance.Visibility=name=="Appearance"?Visibility.Visible:Visibility.Collapsed;hardware.Visibility=name=="Hardware"?Visibility.Visible:Visibility.Collapsed;};categories.Children.Add(b);}settingsPage.Children.Add(categories);var settingsBody=new StackPanel();settingsBody.Children.Add(generalSection);settingsBody.Children.Add(updateSection);settingsBody.Children.Add(appearance);settingsBody.Children.Add(hardware);appearance.Visibility=hardware.Visibility=Visibility.Collapsed;generalSection.Visibility=Visibility.Collapsed;settingsPage.Children.Add(new ScrollViewer{Content=settingsBody,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
   var widgetsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(12,4,12,8)};
   var clockLabel=new TextBlock{Foreground=Brushes.White,FontSize=26,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(clockLabel);
   var dateLabel=new TextBlock{Foreground=Brushes.Silver,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(dateLabel);var calendar=new StackPanel{Width=350,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,8,0,0)};
@@ -259,7 +275,7 @@ internal static class Program {
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel);content.Children.Add(tabs); var musicHeader=new Grid{Margin=new Thickness(10,0,10,0)};musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});musicHeader.Children.Add(trackRow);Grid.SetColumn(mediaPanel,1);musicHeader.Children.Add(mediaPanel);content.Children.Add(musicHeader);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;content.Children.Add(widgetsPage);content.Children.Add(settingsPage);
   var bubble=new Border { Width=240, Height=48, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
-  var glass=new LinearGradientBrush(Color.FromRgb(9,9,12),Color.FromRgb(14,14,18),90);bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[1].Color=Color.FromRgb((byte)(a.R/6),(byte)(a.G/6),(byte)(a.B/6));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
+  var glass=new LinearGradientBrush(Color.FromRgb(9,9,12),Color.FromRgb(14,14,18),90);bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[1].Color=Color.FromRgb((byte)(a.R/4),(byte)(a.G/4),(byte)(a.B/4));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(0);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   var positionPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"position.json");
   void SavePosition(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(positionPath)!);System.IO.File.WriteAllText(positionPath,System.Text.Json.JsonSerializer.Serialize(new[]{window.Left,window.Top}));}catch{}}
@@ -279,7 +295,8 @@ internal static class Program {
   EventHandler render=(_,_)=>{
    if(!window.IsVisible)return;
    double now=visualClock.Elapsed.TotalSeconds,dt=now-lastFrame;
-   if(dt<(isExpanded?.016:.033))return;
+   if(dt<(profile==0||gameRunning?.033:isExpanded?.016:.033))return;
+   bubble.Background=Enabled("glass")?glass:Brushes.Black;if(!Enabled("adaptive"))accent.Color=Color.FromRgb(30,215,96);bars.Opacity=expandedBars.Opacity=Enabled("visualizer")?1:0;
    lastFrame=now;dt=Math.Min(dt,.1);
    level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
    if(level<.002&&targetLevel<.002){if(level==0)return;level=0;}
