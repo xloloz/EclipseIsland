@@ -17,7 +17,16 @@ internal static class Program {
    var temp=target+".installing";var backup=target+".backup";
    System.IO.File.Copy(source,temp,true);
    System.IO.File.Replace(temp,target,backup,true);
-   try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false});}
+   try{
+    string signal="Local\\EclipseHealth-"+Guid.NewGuid().ToString("N");
+    using var healthy=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.ManualReset,signal);
+    var launch=new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false};
+    launch.ArgumentList.Add("--update-health");launch.ArgumentList.Add(signal);
+    using var child=System.Diagnostics.Process.Start(launch)??throw new InvalidOperationException("Launch failed");
+    bool ok=false;
+    for(int i=0;i<120;i++){if(child.HasExited)break;if(healthy.WaitOne(250)){ok=!child.HasExited;break;}}
+    if(!ok){if(!child.HasExited){child.Kill();if(!child.WaitForExit(10000))throw new InvalidOperationException("Updated process did not stop");}throw new InvalidOperationException("Startup health check failed");}
+   }
    catch{System.IO.File.Replace(backup,target,null,true);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false});}
   }catch(Exception ex){System.Windows.MessageBox.Show("Eclipse update could not be installed: "+ex.Message);}
  }
@@ -142,11 +151,11 @@ internal static class Program {
   var settingsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(18,4,18,10)};
   var settingsLabel=new TextBlock{Text="Eclipse Island",Foreground=Brushes.White,FontSize=18,Margin=new Thickness(0,0,0,12)};
   settingsPage.Children.Add(settingsLabel);
-  var updateStatus=new TextBlock{Text="Alpha 8.1 · Standalone beta channel",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
+  var updateStatus=new TextBlock{Text="Standalone beta channel",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
   var updateButton=new Button{Content="Check for updates",Height=30,Margin=new Thickness(0,0,0,6)};Round(updateButton);updateButton.Width=190;
   var installButton=new Button{Content="Install and restart",Height=30,Visibility=Visibility.Collapsed};Round(installButton);installButton.Width=190;
   var updateProgress=new ProgressBar{Height=6,Minimum=0,Maximum=100,Visibility=Visibility.Collapsed,Margin=new Thickness(0,4,0,4)};
-  settingsPage.Children.Add(updateStatus);settingsPage.Children.Add(updateButton);settingsPage.Children.Add(updateProgress);settingsPage.Children.Add(installButton);
+  settingsPage.Children.Add(new TextBlock{Text="Installed version: "+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version,Foreground=Brushes.Silver,FontSize=12,Margin=new Thickness(0,0,0,5)});settingsPage.Children.Add(updateStatus);settingsPage.Children.Add(updateButton);settingsPage.Children.Add(updateProgress);settingsPage.Children.Add(installButton);
   string? readyPath=null;string? readyHash=null;
   installButton.Click+=async (_,_)=>{try{if(readyPath==null||readyHash==null)return;using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var target=Environment.ProcessPath??throw new InvalidOperationException();var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}};
   bool checkingUpdate=false;
@@ -279,6 +288,24 @@ internal static class Program {
   if (Array.Exists(args,a=>a=="--smoke-test")) {
    window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}; timer.Start(); };
   }
-  window.Show(); app.Run(); tray.Visible=false;
+  window.Show();
+  var healthTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
+  healthTimer.Tick+=(_,_)=>{
+   healthTimer.Stop();
+   if(args.Length==2&&args[0]=="--update-health"&&args[1].StartsWith("Local\\EclipseHealth-",StringComparison.Ordinal)){
+    try{using var signal=System.Threading.EventWaitHandle.OpenExisting(args[1]);signal.Set();}catch{}
+   }
+  };
+  healthTimer.Start();
+  var cleanupTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(12)};
+  cleanupTimer.Tick+=(_,_)=>{
+   cleanupTimer.Stop();
+   if(checkingUpdate||readyPath!=null)return;
+   var exe=Environment.ProcessPath;
+   if(exe==null)return;
+   foreach(var suffix in new[]{".pending.exe.part",".installing",".pending.exe"}){try{System.IO.File.Delete(exe+suffix);}catch(System.IO.IOException){}catch(UnauthorizedAccessException){}}
+  };
+  if(!Array.Exists(args,a=>a=="--smoke-test"))cleanupTimer.Start();
+  app.Run(); tray.Visible=false;
  }
 }
