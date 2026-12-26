@@ -109,6 +109,9 @@ internal static class Program {
   var meters=new Border[5]; for(int i=0;i<5;i++){meters[i]=new Border{Width=4,Height=28,RenderTransformOrigin=new Point(.5,.5),RenderTransform=new ScaleTransform(1,.11),Margin=new Thickness(2,0,2,0),CornerRadius=new CornerRadius(2),Background=accent};bars.Children.Add(meters[i]);}
   var expandedBars=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=28,Margin=new Thickness(0,0,0,0)};
   var wideMeters=new Border[24];for(int i=0;i<24;i++){wideMeters[i]=new Border{Width=5,Height=36,RenderTransformOrigin=new Point(.5,.5),RenderTransform=new ScaleTransform(1,.11),Margin=new Thickness(2,0,2,0),CornerRadius=new CornerRadius(3),Background=accent,VerticalAlignment=VerticalAlignment.Center};expandedBars.Children.Add(wideMeters[i]);}
+  SkiaSharp.Views.WPF.SKElement? skiaBars=null;float skiaLevel=0;double skiaTime=0;bool skiaFailed=false;
+  try{skiaBars=new SkiaSharp.Views.WPF.SKElement{Width=216,Height=28,Visibility=Visibility.Collapsed};skiaBars.PaintSurface+=(_,args)=>{try{var canvas=args.Surface.Canvas;canvas.Clear(SkiaSharp.SKColors.Transparent);float w=args.Info.Width/24f;using var paint=new SkiaSharp.SKPaint{IsAntialias=true,Color=new SkiaSharp.SKColor(accent.Color.R,accent.Color.G,accent.Color.B)};for(int j=0;j<24;j++){float h=(float)(args.Info.Height*(.11+.78*skiaLevel*(.55+.45*Math.Sin(skiaTime*8+j*.7))));canvas.DrawRoundRect(new SkiaSharp.SKRect(j*w+w*.22f,(args.Info.Height-h)/2,(j+1)*w-w*.22f,(args.Info.Height+h)/2),w*.25f,w*.25f,paint);}}catch{skiaFailed=true;}};expandedBars.Children.Add(skiaBars);}catch{skiaFailed=true;}
+
   panel.Children.Add(bars); compactTitle.Visibility=Visibility.Collapsed; panel.Width=200; panel.HorizontalAlignment=HorizontalAlignment.Stretch; panel.Children.Insert(1,new Border{Width=115});
   foreach(var b in new[]{hide,exit}) { Round(b); b.Width=48; b.Background=new SolidColorBrush(Color.FromRgb(42,42,48)); b.Foreground=Brushes.White; b.BorderThickness=new Thickness(0); b.Visibility=Visibility.Visible; b.Opacity=0; b.IsHitTestVisible=false; }
   var mediaPanel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, Opacity=0, IsHitTestVisible=false };
@@ -187,7 +190,7 @@ internal static class Program {
   checkAccess.Click+=async (_,_)=>await CheckAccess();
   Option("adaptive","Album artwork colors",appearance);
   Option("glass","Adaptive gradient",appearance);
-  Option("visualizer","Music visualizer",appearance);
+  Option("visualizer","Music visualizer",appearance);if(!prefs.ContainsKey("skiaExperimental"))prefs["skiaExperimental"]=false;Option("skiaExperimental","Experimental Skia graphics",appearance);
   Option("autoCheck","Automatically check for updates");
   Option("autoDownload","Automatically download updates");
   Option("autoInstall","Automatically install when idle");
@@ -340,7 +343,7 @@ internal static class Program {
    level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
    if(level<.002&&targetLevel<.002){if(level==0)return;level=0;}
    for(int i=0;i<5;i++)((ScaleTransform)meters[i].RenderTransform).ScaleY=(3+level*25*(.65+.35*Math.Sin(now*9+i)))/28;
-   if(isExpanded&&selectedTab==0)for(int i=0;i<24;i++)((ScaleTransform)wideMeters[i].RenderTransform).ScaleY=(4+level*32*(.55+.45*Math.Sin(now*8+i*.7)))/36;
+   if(isExpanded&&selectedTab==0){bool useSkia=Enabled("skiaExperimental")&&!skiaFailed&&skiaBars!=null;foreach(var meter in wideMeters)meter.Visibility=useSkia?Visibility.Collapsed:Visibility.Visible;if(skiaBars!=null)skiaBars.Visibility=useSkia?Visibility.Visible:Visibility.Collapsed;if(useSkia){skiaLevel=(float)level;skiaTime=now;try{skiaBars!.InvalidateVisual();}catch{skiaFailed=true;}}else for(int i=0;i<24;i++)((ScaleTransform)wideMeters[i].RenderTransform).ScaleY=(4+level*32*(.55+.45*Math.Sin(now*8+i*.7)))/36;}
   };
   bool renderAttached=false;
   void UpdateRendering(){if(window.IsVisible&&!renderAttached){CompositionTarget.Rendering+=render;renderAttached=true;}else if(!window.IsVisible&&renderAttached){CompositionTarget.Rendering-=render;renderAttached=false;}}
