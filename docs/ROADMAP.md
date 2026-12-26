@@ -50,3 +50,12 @@ Never publish a version-only build as a feature release. Stage a complete instal
 - Self-repair: signed component validation, safe dependency diagnostics and rollback; no unsigned automatic installers.
 - Settings backup: versioned local export/import with validation, exclude secrets and machine-specific paths by default.
 - All modules individually configurable, adaptive resource budgets, no telemetry by default. Gate signed beta publication on build and smoke tests; validate real hardware and rollback before stable release.
+
+
+## Eclipse Intelligence — planned Alpha 8.6
+- Offline rule-based diagnostics by default; optional local Ollama or user-configured cloud AI, disabled by default.
+- Dedicated AI settings for provider, model, consent, data scope and gaming/battery resource limits.
+- Explain hardware readings, integration errors, graphics settings and release notes; distinguish measured data from AI suggestions.
+- Explicit approval before transmitting system information or applying changes; never collect credentials or personal files. Store provider credentials securely using Windows credential facilities, not plaintext settings.
+- No bundled shared API key, mandatory subscription, automatic model downloads or unrestricted system commands.
+- Preserve lightweight operation and existing monitoring milestones; validate core performance before enabling AI.
