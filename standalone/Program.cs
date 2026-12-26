@@ -104,7 +104,7 @@ internal static class Program {
   void Round(Button b,bool primary=false){
    var template=new ControlTemplate(typeof(Button));
    var border=new FrameworkElementFactory(typeof(Border));border.SetValue(Border.CornerRadiusProperty,new CornerRadius(22));border.SetValue(Border.BackgroundProperty,primary?Brushes.White:new SolidColorBrush(Color.FromRgb(36,36,40)));
-   var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);border.AppendChild(presenter);template.VisualTree=border;b.Template=template;b.Width=primary?44:38;b.Height=primary?44:32;b.Foreground=primary?Brushes.Black:Brushes.White;
+   var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);border.AppendChild(presenter);template.VisualTree=border;b.Template=template;if(double.IsNaN(b.Width)){if(b.Content is string label)b.MinWidth=Math.Max(b.MinWidth,Math.Min(240,label.Length*7+24));else b.Width=primary?44:38;}if(double.IsNaN(b.Height))b.Height=primary?44:32;b.Foreground=primary?Brushes.Black:Brushes.White;
   }
   var hide=new Button { Content="Hide", Margin=new Thickness(5), Padding=new Thickness(8) };
   var exit=new Button { Content="Exit", Margin=new Thickness(5), Padding=new Thickness(8) };
