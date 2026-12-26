@@ -3,38 +3,47 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version (for example 6.0.1)'
+        description: 'Installer version, e.g. 6.0.1'
         required: true
         type: string
 permissions:
-  contents: write
+  contents: read
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    permissions:
+      contents: write
     env:
       VERSION: ${{ inputs.version }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Validate staged signed bundle
+      - name: Validate input
+        shell: powershell
         run: |
-          set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          export BUNDLE="release-staging/EclipseIsland-Update-$VERSION.zip"
-          python - <<'PY'
-          import os, zipfile, json, hashlib, base64
-          v = os.environ['VERSION']
-          with zipfile.ZipFile(os.environ['BUNDLE']) as z:
-              m = json.loads(z.read('manifest.json'))
-              assert m['format'] == 'eclipse-update-v1'
-              assert m['version'] == v
-              assert m['filename'] == f'EclipseIsland-V{v}.zip'
-              data = z.read(m['filename'])
-              assert len(data) == m['size']
-              assert hashlib.sha256(data).hexdigest() == m['sha256']
-              assert base64.b64decode(z.read('manifest.sig'), validate=True)
-          PY
-      - name: Publish draft for review
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          if (!(Test-Path 'release-staging/Build-SignedRelease.ps1')) { throw 'Publisher script missing' }
+          if (!(Test-Path "release-staging/EclipseIsland-V$env:VERSION.zip")) { throw 'Installer ZIP missing' }
+      - name: Sign package
+        shell: powershell
+        env:
+          SIGNING_KEY: ${{ secrets.ECLIPSE_SIGNING_KEY }}
         run: |
-          set -euo pipefail
-          gh release create "v$VERSION" "release-staging/EclipseIsland-Update-$VERSION.zip" --draft --title "Eclipse Island V$VERSION" --notes "Signed update package. Review and test before publishing."
+          $ErrorActionPreference = 'Stop'
+          if (!$env:SIGNING_KEY) { throw 'Signing secret missing' }
+          $key = Join-Path $env:RUNNER_TEMP 'eclipse-key.xml'
+          try {
+            [IO.File]::WriteAllText($key, $env:SIGNING_KEY)
+            Remove-Item Env:SIGNING_KEY
+            & ./release-staging/Build-SignedRelease.ps1 -InstallerZip "./release-staging/EclipseIsland-V$env:VERSION.zip" -PrivateKeyPath $key
+            if (!(Test-Path "release-staging/EclipseIsland-Update-$env:VERSION.zip")) { throw 'Signed package missing or version mismatch' }
+          } finally {
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+          }
+      - name: Create draft release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$env:VERSION" "release-staging/EclipseIsland-Update-$env:VERSION.zip" "release-staging/EclipseIsland-V$env:VERSION-Trusted.zip" --draft --title "Eclipse Island V$env:VERSION" --notes "Review and test before publishing."
+          if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
