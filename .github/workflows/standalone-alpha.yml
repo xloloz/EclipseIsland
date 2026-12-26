@@ -19,6 +19,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Embed publisher public key
+        shell: powershell
+        env:
+          SIGNING_KEY: ${{ secrets.ECLIPSE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!$env:SIGNING_KEY) { throw 'Missing signing key' }
+          $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+          try {
+            $rsa.FromXmlString($env:SIGNING_KEY)
+            [IO.File]::WriteAllText("$pwd/standalone/UpdatePublicKey.xml",$rsa.ToXmlString($false))
+          } finally { $rsa.Dispose(); Remove-Item Env:SIGNING_KEY }
       - name: Build self-contained executable
         run: dotnet publish standalone/EclipseIsland.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o alpha-output
       - name: Test startup and exit
@@ -70,5 +82,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Standalone beta; not a stable release."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Standalone beta; not a stable release."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
