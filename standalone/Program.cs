@@ -298,8 +298,14 @@ internal static class Program {
   generalSection.Children.Add(delayPicker);delayPicker.SelectionChanged+=(_,_)=>{if(delayPicker.SelectedItem is int seconds){try{using var k=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\EclipseIsland");k.SetValue("StartupDelay",seconds,Microsoft.Win32.RegistryValueKind.DWord);startupDelay=seconds;if(StartupEnabled())startupStatus.Text=$"Starts after a {seconds}-second launch delay.";}catch{startupStatus.Text="Could not save startup delay.";}}};
   var crashToggle=new CheckBox{Content="Recover from unexpected UI errors",Foreground=Brushes.White,Margin=new Thickness(0,8,0,4),IsChecked=prefs.TryGetValue("crashRecovery",out bool recover)&&recover};
   generalSection.Children.Add(crashToggle);crashToggle.Checked+=(_,_)=>{prefs["crashRecovery"]=true;SavePrefs();};crashToggle.Unchecked+=(_,_)=>{prefs["crashRecovery"]=false;SavePrefs();};
+  bool manualSafeMode=Array.Exists(args,a=>a=="--safe-mode");
+  var safeToggle=new CheckBox{Content="Safe mode (disable visual effects)",Foreground=Brushes.White,IsChecked=manualSafeMode,Margin=new Thickness(0,8,0,4)};recovery.Children.Add(safeToggle);safeToggle.Checked+=(_,_)=>manualSafeMode=true;safeToggle.Unchecked+=(_,_)=>manualSafeMode=false;
+  var crashPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"crash-history.txt");
+  void RecordCrash(Exception error){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(crashPath)!);if(System.IO.File.Exists(crashPath)&&new System.IO.FileInfo(crashPath).Length>65536)System.IO.File.Delete(crashPath);System.IO.File.AppendAllText(crashPath,DateTime.UtcNow.ToString("O")+" "+error.GetType().Name+Environment.NewLine);}catch{}}
+  var crashHistory=new Button{Content="View local crash history",Width=180,Margin=new Thickness(0,4,0,4)};Round(crashHistory);recovery.Children.Add(crashHistory);crashHistory.Click+=(_,_)=>{try{if(!System.IO.File.Exists(crashPath)){recoveryStatus.Text="No UI crashes recorded.";return;}System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe"){UseShellExecute=false,ArgumentList={crashPath}});}catch{recoveryStatus.Text="Could not open crash history.";}};
+  var clearHistory=new Button{Content="Clear crash history",Width=180,Margin=new Thickness(0,4,0,4)};Round(clearHistory);recovery.Children.Add(clearHistory);clearHistory.Click+=(_,_)=>{try{System.IO.File.Delete(crashPath);recoveryStatus.Text="Local crash history cleared.";}catch{recoveryStatus.Text="Could not clear crash history.";}};
   bool recoveryRequested=false;
-  app.DispatcherUnhandledException+=(_,e)=>{if(recoveryRequested||!prefs.TryGetValue("crashRecovery",out bool enabled)||!enabled||Array.Exists(args,a=>a=="--smoke-test"||a=="--recovered"||a=="--update-health"))return;try{var marker=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"last-recovery.txt");if(System.IO.File.Exists(marker)&&DateTime.UtcNow-System.IO.File.GetLastWriteTimeUtc(marker)<TimeSpan.FromMinutes(10))return;System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(marker)!);System.IO.File.WriteAllText(marker,DateTime.UtcNow.ToString("O"));var exe=Environment.ProcessPath;if(exe==null)return;var launch=new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false};launch.ArgumentList.Add("--recovered");launch.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(launch);recoveryRequested=true;e.Handled=true;app.Shutdown(1);}catch{}};
+  app.DispatcherUnhandledException+=(_,e)=>{RecordCrash(e.Exception);if(recoveryRequested||!prefs.TryGetValue("crashRecovery",out bool enabled)||!enabled||Array.Exists(args,a=>a=="--smoke-test"||a=="--recovered"||a=="--update-health"))return;try{var marker=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"last-recovery.txt");if(System.IO.File.Exists(marker)&&DateTime.UtcNow-System.IO.File.GetLastWriteTimeUtc(marker)<TimeSpan.FromMinutes(10))return;System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(marker)!);System.IO.File.WriteAllText(marker,DateTime.UtcNow.ToString("O"));var exe=Environment.ProcessPath;if(exe==null)return;var launch=new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false};launch.ArgumentList.Add("--recovered");launch.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(launch);recoveryRequested=true;e.Handled=true;app.Shutdown(1);}catch{}};
   var settingsBody=new Grid();settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(112)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
   var categories=new StackPanel{Margin=new Thickness(0,0,8,0)};
   var pages=new (string name,StackPanel panel)[]{("General",generalSection),("Appearance",appearance),("Performance",hardware),("Intelligence",intelligence),("Modules",modules),("Automation",automation),("Permissions",compatibility),("Updates",updateSection),("Recovery",recovery)};
@@ -361,8 +367,8 @@ internal static class Program {
   EventHandler render=(_,_)=>{
    if(!window.IsVisible)return;
    double now=visualClock.Elapsed.TotalSeconds,dt=now-lastFrame;
-   if(dt<(stabilityStage>0?.066:((profile==0||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure))?.033:isExpanded?.016:.033)))return;
-   var desiredBackground=Enabled("glass")&&stabilityStage<2?glass:Brushes.Black as Brush;if(bubble.Background!=desiredBackground)bubble.Background=desiredBackground;if(!Enabled("adaptive")&&accent.Color!=Color.FromRgb(30,215,96))accent.Color=Color.FromRgb(30,215,96);double visualOpacity=Enabled("visualizer")&&stabilityStage<2?1:0;if(bars.Opacity!=visualOpacity)bars.Opacity=expandedBars.Opacity=visualOpacity;lastFrame=now;if(visualOpacity==0)return;
+   if(dt<((manualSafeMode||stabilityStage>0)?.066:((profile==0||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure))?.033:isExpanded?.016:.033)))return;
+   var desiredBackground=Enabled("glass")&&!manualSafeMode&&stabilityStage<2?glass:Brushes.Black as Brush;if(bubble.Background!=desiredBackground)bubble.Background=desiredBackground;if(!Enabled("adaptive")&&accent.Color!=Color.FromRgb(30,215,96))accent.Color=Color.FromRgb(30,215,96);double visualOpacity=Enabled("visualizer")&&!manualSafeMode&&stabilityStage<2?1:0;if(bars.Opacity!=visualOpacity)bars.Opacity=expandedBars.Opacity=visualOpacity;lastFrame=now;if(visualOpacity==0)return;
    dt=Math.Min(dt,.1);
    level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
    if(level<.002&&targetLevel<.002){if(level==0)return;level=0;}
@@ -380,7 +386,7 @@ internal static class Program {
    if(isExpanded==expanded) return;
    isExpanded=expanded;
    double width=expanded?480:240, height=expanded?260:40;
-   var duration=new Duration(TimeSpan.FromMilliseconds(stabilityStage>=2?0:expanded?360:320));
+   var duration=new Duration(TimeSpan.FromMilliseconds(manualSafeMode||stabilityStage>=2?0:expanded?360:320));
    var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
    bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Height,height,duration){EasingFunction=ease});
@@ -409,6 +415,7 @@ internal static class Program {
   using var menu=new Forms.ContextMenuStrip();
   menu.Items.Add("Show",null,(_,_)=>window.Show());
   menu.Items.Add("Hide",null,(_,_)=>window.Hide());
+  menu.Items.Add("Safe mode",null,(_,_)=>{safeToggle.IsChecked=true;window.Show();});
   menu.Items.Add("Exit",null,(_,_)=>app.Shutdown());
   tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>window.Show();
   hide.Click+=(_,_)=>window.Hide(); exit.Click+=(_,_)=>app.Shutdown();
