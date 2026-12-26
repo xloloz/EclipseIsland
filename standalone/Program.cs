@@ -55,9 +55,9 @@ internal static class Program {
   var hide=new Button { Content="Hide", Margin=new Thickness(5), Padding=new Thickness(8) };
   var exit=new Button { Content="Exit", Margin=new Thickness(5), Padding=new Thickness(8) };
   var bars=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Center };
-  var meters=new Border[5]; for(int i=0;i<5;i++){meters[i]=new Border{Width=4,Height=3,Margin=new Thickness(2,0,2,0),CornerRadius=new CornerRadius(2),Background=accent};bars.Children.Add(meters[i]);}
+  var meters=new Border[5]; for(int i=0;i<5;i++){meters[i]=new Border{Width=4,Height=28,RenderTransformOrigin=new Point(.5,.5),RenderTransform=new ScaleTransform(1,.11),Margin=new Thickness(2,0,2,0),CornerRadius=new CornerRadius(2),Background=accent};bars.Children.Add(meters[i]);}
   var expandedBars=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=38,Margin=new Thickness(0,4,0,4)};
-  var wideMeters=new Border[24];for(int i=0;i<24;i++){wideMeters[i]=new Border{Width=5,Height=4,Margin=new Thickness(2,0,2,0),CornerRadius=new CornerRadius(3),Background=accent,VerticalAlignment=VerticalAlignment.Center};expandedBars.Children.Add(wideMeters[i]);}
+  var wideMeters=new Border[24];for(int i=0;i<24;i++){wideMeters[i]=new Border{Width=5,Height=36,RenderTransformOrigin=new Point(.5,.5),RenderTransform=new ScaleTransform(1,.11),Margin=new Thickness(2,0,2,0),CornerRadius=new CornerRadius(3),Background=accent,VerticalAlignment=VerticalAlignment.Center};expandedBars.Children.Add(wideMeters[i]);}
   panel.Children.Add(bars); panel.Children.Add(hide); panel.Children.Add(exit);
   foreach(var b in new[]{hide,exit}) { Round(b); b.Width=48; b.Background=new SolidColorBrush(Color.FromRgb(42,42,48)); b.Foreground=Brushes.White; b.BorderThickness=new Thickness(0); b.Visibility=Visibility.Visible; b.Opacity=0; b.IsHitTestVisible=false; }
   var mediaPanel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, Opacity=0, IsHitTestVisible=false };
@@ -93,18 +93,32 @@ internal static class Program {
   volume.ValueChanged+=(_,_)=>{if(syncing)return;volumeUntil=DateTime.UtcNow.AddMilliseconds(350);try{if(bridge.Set(volume.Value/100)){volumeText.Text=$"{volume.Value:0}%";return;}int count=0;SpotifySessions(s=>{s.SimpleAudioVolume.Volume=(float)(volume.Value/100);count++;});volumeText.Text=count>0?$"{volume.Value:0}%":"Open Spotify";}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
   volume.PreviewMouseWheel+=(_,e)=>{volume.Value=Math.Clamp(volume.Value+(e.Delta>0?2:-2),0,100);e.Handled=true;};
   var audioTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(180) };
-  double level=0;int tick=0;
+  double level=0,targetLevel=0;
   bool polling=false;
   audioTimer.Tick+=async (_,_)=>{if(polling)return;polling=true;try{
    var sample=await System.Threading.Tasks.Task.Run(()=>{double peak=0;float actual=0;int count=0;SpotifySessions(s=>{peak=Math.Max(peak,s.AudioMeterInformation.MasterPeakValue);actual=s.SimpleAudioVolume.Volume;count++;});return (peak,actual,count);});
    double peak=sample.peak;float actual=sample.actual;int count=sample.count;
-   level=level*.65+peak*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));for(int i=0;i<24;i++)wideMeters[i].Height=4+level*32*(.55+.45*Math.Sin(tick*.65+i*.7));bool linked=bridge.Read(out double spotifyVolume);if(linked){actual=(float)spotifyVolume;var t=bridge.NowPlaying;if(song.Text!=t.Title)compactTitle.Text=song.Text=t.Title;if(artist.Text!=t.Artist)artist.Text=t.Artist;if(playButton!=null)playButton.Content=t.Playing?"Ⅱ":"▶";if(!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;void Tint(){try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(bitmap,new ScaleTransform(1.0/bitmap.PixelWidth,1.0/bitmap.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=Color.FromRgb((byte)Math.Max(65,(int)data[2]),(byte)Math.Max(65,(int)data[1]),(byte)Math.Max(65,(int)data[0]));}catch{}}if(bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();}catch{}}}volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(!linked&&DateTime.UtcNow>=volumeUntil&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
+   targetLevel=Math.Clamp(peak,0,1);bool linked=bridge.Read(out double spotifyVolume);if(linked){actual=(float)spotifyVolume;var t=bridge.NowPlaying;if(song.Text!=t.Title)compactTitle.Text=song.Text=t.Title;if(artist.Text!=t.Artist)artist.Text=t.Artist;if(playButton!=null)playButton.Content=t.Playing?"Ⅱ":"▶";if(!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;void Tint(){try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(bitmap,new ScaleTransform(1.0/bitmap.PixelWidth,1.0/bitmap.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=Color.FromRgb((byte)Math.Max(65,(int)data[2]),(byte)Math.Max(65,(int)data[1]),(byte)Math.Max(65,(int)data[0]));}catch{}}if(bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();}catch{}}}volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(!linked&&DateTime.UtcNow>=volumeUntil&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
   audioTimer.Start();
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel); content.Children.Add(trackRow);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); content.Children.Add(mediaPanel);trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;
   var bubble=new Border { Width=320, Height=48, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   bool isExpanded=false;
+  var visualClock=System.Diagnostics.Stopwatch.StartNew();
+  double lastFrame=0;
+  EventHandler render=(_,_)=>{
+   if(!window.IsVisible)return;
+   double now=visualClock.Elapsed.TotalSeconds,dt=now-lastFrame;
+   if(dt<.015)return;
+   lastFrame=now;dt=Math.Min(dt,.1);
+   level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
+   for(int i=0;i<5;i++)((ScaleTransform)meters[i].RenderTransform).ScaleY=(3+level*25*(.65+.35*Math.Sin(now*9+i)))/28;
+   if(isExpanded)for(int i=0;i<24;i++)((ScaleTransform)wideMeters[i].RenderTransform).ScaleY=(4+level*32*(.55+.45*Math.Sin(now*8+i*.7)))/36;
+  };
+  CompositionTarget.Rendering+=render;
+  window.Closed+=(_,_)=>CompositionTarget.Rendering-=render;
+
   var collapseTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(350) };
   void Expand(bool expanded) {
    if(isExpanded==expanded) return;
