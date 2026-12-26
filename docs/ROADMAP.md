@@ -84,3 +84,9 @@ Reference: https://notchpixel.com/ (public feature descriptions only; original E
 - Customization: theme studio, widget manager, animation and island controls, profiles, extension permissions, import/export.
 - Privacy: local diagnostics, consent for network access, reset and retention controls; no automatic telemetry.
 - Acceptance: Windows build and smoke test, manual feature regression, low-end and gaming benchmarks before release. No claims of implemented functionality until tested.
+
+## Security Center and owner authorization
+- Owner identity: GitHub repository owner xloloz; official release authority remains in protected GitHub workflows and signing secrets, never distributed in the desktop executable.
+- Future owner console: authenticate with GitHub using an approved OAuth flow and verify repository permissions server-side; signed short-lived scoped claims if a backend is introduced. No embedded owner password or client-only privilege checks.
+- Beta access: explicit enrollment, separate signed channel, revocable authorization for restricted downloads if private distribution is required. Public releases are not access-controlled.
+- Security Center: read-only Windows firewall profile status, Defender status and security history first. Later local user-confirmed elevated changes, with rollback and audit. No remote access to friends' machines or automatic security disabling.
