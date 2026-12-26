@@ -31,10 +31,14 @@ internal static class Program {
   bool updatingProgress=false;
   bool seeking=false;
   DateTime seekUntil=DateTime.MinValue;
-  progress.PreviewMouseLeftButtonDown+=(_,_)=>{seeking=true;};
+  void FinishSeek(){if(!seeking)return;seeking=false;seekUntil=DateTime.UtcNow.AddMilliseconds(700);bridge.Control("seek",progress.Value);}
+  progress.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>{seeking=true;}),true);
   progress.ValueChanged+=(_,_)=>{if(seeking&&!updatingProgress)time.Text=TimeSpan.FromMilliseconds(progress.Value).ToString(@"m\:ss")+"   /   "+TimeSpan.FromMilliseconds(progress.Maximum).ToString(@"m\:ss");};
-  progress.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>{if(!seeking)return;seeking=false;seekUntil=DateTime.UtcNow.AddMilliseconds(1000);bridge.Control("seek",progress.Value);}),true);
-  progress.LostMouseCapture+=(_,_)=>{if(seeking&&System.Windows.Input.Mouse.LeftButton==System.Windows.Input.MouseButtonState.Released){seeking=false;seekUntil=DateTime.UtcNow.AddMilliseconds(1000);bridge.Control("seek",progress.Value);}};
+  progress.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>progress.Dispatcher.BeginInvoke(new Action(FinishSeek))),true);
+  progress.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,new System.Windows.Controls.Primitives.DragCompletedEventHandler((_,_)=>FinishSeek()),true);
+  var seekTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
+  seekTimer.Tick+=(_,_)=>{if(seeking&&System.Windows.Input.Mouse.LeftButton==System.Windows.Input.MouseButtonState.Released)FinishSeek();};
+  seekTimer.Start();
   string artUrl="";
   Button? playButton=null;
   void Round(Button b,bool primary=false){
@@ -81,7 +85,7 @@ internal static class Program {
   audioTimer.Tick+=async (_,_)=>{if(polling)return;polling=true;try{
    var sample=await System.Threading.Tasks.Task.Run(()=>{double peak=0;float actual=0;int count=0;SpotifySessions(s=>{peak=Math.Max(peak,s.AudioMeterInformation.MasterPeakValue);actual=s.SimpleAudioVolume.Volume;count++;});return (peak,actual,count);});
    double peak=sample.peak;float actual=sample.actual;int count=sample.count;
-   level=level*.65+peak*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));bool linked=bridge.Read(out double spotifyVolume);if(linked){actual=(float)spotifyVolume;var t=bridge.NowPlaying;if(song.Text!=t.Title)compactTitle.Text=song.Text=t.Title;if(artist.Text!=t.Artist)artist.Text=t.Artist;if(playButton!=null)playButton.Content=t.Playing?"Ⅱ":"▶";if(!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;}catch{}}}volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(tick%5==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
+   level=level*.65+peak*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));bool linked=bridge.Read(out double spotifyVolume);if(linked){actual=(float)spotifyVolume;var t=bridge.NowPlaying;if(song.Text!=t.Title)compactTitle.Text=song.Text=t.Title;if(artist.Text!=t.Artist)artist.Text=t.Artist;if(playButton!=null)playButton.Content=t.Playing?"Ⅱ":"▶";if(!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;}catch{}}}volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
   audioTimer.Start();
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel); content.Children.Add(trackRow);content.Children.Add(timeline); content.Children.Add(mediaPanel);trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;
@@ -110,7 +114,7 @@ internal static class Program {
     button.BeginAnimation(UIElement.OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(expanded?1:0,new Duration(TimeSpan.FromMilliseconds(220))) { BeginTime=TimeSpan.FromMilliseconds(expanded?160:0) });
    }
   }
-  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(!bubble.IsMouseOver) Expand(false); };
+  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin) Expand(false); };
   bubble.MouseEnter+=(_,_)=> { collapseTimer.Stop(); Expand(true); };
   bubble.MouseLeave+=(_,_)=> { collapseTimer.Stop(); collapseTimer.Start(); };
   using var tray=new Forms.NotifyIcon { Icon=System.Drawing.SystemIcons.Application, Text="Eclipse Island Alpha", Visible=true };
@@ -120,7 +124,7 @@ internal static class Program {
   menu.Items.Add("Exit",null,(_,_)=>app.Shutdown());
   tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>window.Show();
   hide.Click+=(_,_)=>window.Hide(); exit.Click+=(_,_)=>app.Shutdown();
-  window.Closed+=(_,_)=>{audioTimer.Stop();app.Shutdown();};
+  window.Closed+=(_,_)=>{audioTimer.Stop();seekTimer.Stop();app.Shutdown();};
   if (Array.Exists(args,a=>a=="--smoke-test")) {
    window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}; timer.Start(); };
   }
