@@ -42,6 +42,27 @@ internal static class Program {
   int startupDelay=10;try{using var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\EclipseIsland");startupDelay=Math.Clamp((int)(k?.GetValue("StartupDelay")??10),0,60);}catch{}
   if(Array.Exists(args,a=>a=="--startup"))System.Threading.Thread.Sleep(startupDelay*1000);
   var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+  var darkResources=(ResourceDictionary)System.Windows.Markup.XamlReader.Parse("""
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Style TargetType="{x:Type ScrollBar}">
+  <Setter Property="Width" Value="8"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ScrollBar}">
+   <Border Background="#16161B" CornerRadius="4"><Track x:Name="PART_Track" IsDirectionReversed="True">
+    <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton>
+    <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="{x:Type Thumb}"><Border Background="#62626C" CornerRadius="4" Margin="1"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+    <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton>
+   </Track></Border>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style TargetType="{x:Type ComboBoxItem}"><Setter Property="Foreground" Value="White"/><Setter Property="Background" Value="#24242A"/><Setter Property="Padding" Value="8,4"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ComboBoxItem}"><Border x:Name="ItemBorder" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#393943"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+ <Style TargetType="{x:Type ComboBox}"><Setter Property="Foreground" Value="White"/><Setter Property="Background" Value="#24242A"/><Setter Property="MinHeight" Value="30"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ComboBox}"><Grid>
+  <ToggleButton IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" Focusable="False"><ToggleButton.Template><ControlTemplate TargetType="{x:Type ToggleButton}"><Border Background="#24242A" CornerRadius="6"><TextBlock Text="⌄" Foreground="White" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0"/></Border></ControlTemplate></ToggleButton.Template></ToggleButton>
+  <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="8,0,24,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+  <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False"><Border Background="#24242A" BorderBrush="#484850" BorderThickness="1" MinWidth="{TemplateBinding ActualWidth}"><ScrollViewer MaxHeight="220"><ItemsPresenter/></ScrollViewer></Border></Popup>
+ </Grid></ControlTemplate></Setter.Value></Setter></Style>
+</ResourceDictionary>
+""");app.Resources.MergedDictionaries.Add(darkResources);
+
   var window = new Window { Title="Eclipse Island Alpha", Width=540, Height=410, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
   var area=SystemParameters.WorkArea;
   window.Left=area.Left+(area.Width-window.Width)/2; window.Top=area.Top+8;
