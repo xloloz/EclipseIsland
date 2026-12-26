@@ -59,3 +59,10 @@ Never publish a version-only build as a feature release. Stage a complete instal
 - Explicit approval before transmitting system information or applying changes; never collect credentials or personal files. Store provider credentials securely using Windows credential facilities, not plaintext settings.
 - No bundled shared API key, mandatory subscription, automatic model downloads or unrestricted system commands.
 - Preserve lightweight operation and existing monitoring milestones; validate core performance before enabling AI.
+
+### Internet-assisted recommendations
+- Optional OpenAI Responses web_search or Ollama web search API with user-provided credentials; offline fallback and manual official support links without AI credentials.
+- Prioritize Microsoft Support, hardware vendor documentation and official game support. Display source links, retrieval date, evidence and uncertainty for each recommendation.
+- Research only sanitized user-approved diagnostic summaries; never send raw logs, usernames, paths, credentials or device identifiers by default.
+- Treat retrieved content as untrusted data, never execute commands from search results. Preview reversible changes and require explicit approval; no automatic driver installs or security changes.
+- Reference: https://developers.openai.com/api/docs/guides/tools-web-search ; https://docs.ollama.com/capabilities/web-search ; https://support.microsoft.com/en-us/windows/experience/performance-optimization/tips-to-improve-pc-performance-in-windows
