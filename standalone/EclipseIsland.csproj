@@ -10,4 +10,5 @@
   </PropertyGroup>
   <ItemGroup><PackageReference Include="NAudio" Version="2.2.1" /></ItemGroup>
   <ItemGroup Condition="Exists('UpdatePublicKey.xml')"><EmbeddedResource Include="UpdatePublicKey.xml" LogicalName="Eclipse.UpdatePublicKey.xml" /></ItemGroup>
+  <ItemGroup><PackageReference Include="SkiaSharp.Views.WPF" Version="3.119.1" /></ItemGroup>
 </Project>
