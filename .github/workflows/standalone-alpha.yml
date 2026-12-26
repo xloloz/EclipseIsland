@@ -1,0 +1,27 @@
+name: Standalone alpha build and smoke test
+on:
+  push:
+    branches: [standalone-alpha]
+    paths: ['standalone/**', '.github/workflows/standalone-alpha.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build self-contained executable
+        run: dotnet publish standalone/EclipseIsland.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o alpha-output
+      - name: Test startup and exit
+        shell: pwsh
+        run: |
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList '--smoke-test' -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Exit timed out' }
+          if ($p.ExitCode -ne 0) { throw "Exit code $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EclipseIsland-6.1.0-alpha-win-x64
+          path: alpha-output/
