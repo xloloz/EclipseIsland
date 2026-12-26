@@ -273,7 +273,8 @@ internal static class Program {
   modules.Children.Add(new TextBlock{Text="Optional visual and monitoring features",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
   Option("visualizer","Music visualizer",modules);Option("resourceMonitor","Resource monitoring",modules);
   automation.Children.Add(new TextBlock{Text="Automatic behavior on this PC",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
-  Option("gamingReduction","Reduce activity while gaming",automation);Option("batterySaver","Reduce activity on battery",automation);
+  Option("gamingReduction","Reduce activity while gaming",automation);Option("batterySaver","Reduce activity on battery",automation);Option("smartStability","Automatic stutter protection",automation);
+  var stabilityStatus=new TextBlock{Text="Stability: normal",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};automation.Children.Add(stabilityStatus);
   var recoveryStatus=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};recovery.Children.Add(recoveryStatus);
   var exportSettings=new Button{Content="Back up preferences",Width=170,Margin=new Thickness(0,4,0,4)};Round(exportSettings);recovery.Children.Add(exportSettings);
   exportSettings.Click+=(_,_)=>{try{var backup=prefPath+".backup";System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(backup,System.Text.Json.JsonSerializer.Serialize(prefs));recoveryStatus.Text="Preferences backed up locally.";}catch{recoveryStatus.Text="Backup failed.";}};
@@ -350,6 +351,7 @@ internal static class Program {
   dragOption.Click+=(_,_)=>{prefs["allowDrag"]=dragOption.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};generalSection.Children.Insert(0,dragOption);
   bool isExpanded=false;
   resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:390;bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  int stabilityStage=0;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
   var perfTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
@@ -359,13 +361,13 @@ internal static class Program {
   EventHandler render=(_,_)=>{
    if(!window.IsVisible)return;
    double now=visualClock.Elapsed.TotalSeconds,dt=now-lastFrame;
-   if(dt<((profile==0||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure))?.033:isExpanded?.016:.033))return;
-   var desiredBackground=Enabled("glass")?glass:Brushes.Black as Brush;if(bubble.Background!=desiredBackground)bubble.Background=desiredBackground;if(!Enabled("adaptive")&&accent.Color!=Color.FromRgb(30,215,96))accent.Color=Color.FromRgb(30,215,96);double visualOpacity=Enabled("visualizer")?1:0;if(bars.Opacity!=visualOpacity)bars.Opacity=expandedBars.Opacity=visualOpacity;if(visualOpacity==0)return;
-   lastFrame=now;dt=Math.Min(dt,.1);
+   if(dt<(stabilityStage>0?.066:((profile==0||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure))?.033:isExpanded?.016:.033)))return;
+   var desiredBackground=Enabled("glass")&&stabilityStage<2?glass:Brushes.Black as Brush;if(bubble.Background!=desiredBackground)bubble.Background=desiredBackground;if(!Enabled("adaptive")&&accent.Color!=Color.FromRgb(30,215,96))accent.Color=Color.FromRgb(30,215,96);double visualOpacity=Enabled("visualizer")&&stabilityStage<2?1:0;if(bars.Opacity!=visualOpacity)bars.Opacity=expandedBars.Opacity=visualOpacity;lastFrame=now;if(visualOpacity==0)return;
+   dt=Math.Min(dt,.1);
    level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
    if(level<.002&&targetLevel<.002){if(level==0)return;level=0;}
    for(int i=0;i<5;i++)((ScaleTransform)meters[i].RenderTransform).ScaleY=(3+level*25*(.65+.35*Math.Sin(now*9+i)))/28;
-   if(isExpanded&&selectedTab==0){bool useSkia=Enabled("skiaExperimental")&&!skiaFailed&&skiaBars!=null;foreach(var meter in wideMeters)meter.Visibility=useSkia?Visibility.Collapsed:Visibility.Visible;if(skiaBars!=null)skiaBars.Visibility=useSkia?Visibility.Visible:Visibility.Collapsed;if(useSkia){skiaLevel=(float)level;skiaTime=now;try{skiaBars!.InvalidateVisual();}catch{skiaFailed=true;}}else for(int i=0;i<24;i++)((ScaleTransform)wideMeters[i].RenderTransform).ScaleY=(4+level*32*(.55+.45*Math.Sin(now*8+i*.7)))/36;}
+   if(isExpanded&&selectedTab==0){bool useSkia=stabilityStage==0&&Enabled("skiaExperimental")&&!skiaFailed&&skiaBars!=null;foreach(var meter in wideMeters)meter.Visibility=useSkia?Visibility.Collapsed:Visibility.Visible;if(skiaBars!=null)skiaBars.Visibility=useSkia?Visibility.Visible:Visibility.Collapsed;if(useSkia){skiaLevel=(float)level;skiaTime=now;try{skiaBars!.InvalidateVisual();}catch{skiaFailed=true;}}else for(int i=0;i<24;i++)((ScaleTransform)wideMeters[i].RenderTransform).ScaleY=(4+level*32*(.55+.45*Math.Sin(now*8+i*.7)))/36;}
   };
   bool renderAttached=false;
   void UpdateRendering(){if(window.IsVisible&&!renderAttached){CompositionTarget.Rendering+=render;renderAttached=true;}else if(!window.IsVisible&&renderAttached){CompositionTarget.Rendering-=render;renderAttached=false;}}
@@ -374,10 +376,11 @@ internal static class Program {
 
   var collapseTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(350) };
   void Expand(bool expanded) {
+   if(expanded&&stabilityStage>=3)return;
    if(isExpanded==expanded) return;
    isExpanded=expanded;
    double width=expanded?480:240, height=expanded?260:40;
-   var duration=new Duration(TimeSpan.FromMilliseconds(expanded?360:320));
+   var duration=new Duration(TimeSpan.FromMilliseconds(stabilityStage>=2?0:expanded?360:320));
    var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
    bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Height,height,duration){EasingFunction=ease});
@@ -395,6 +398,10 @@ internal static class Program {
     button.BeginAnimation(UIElement.OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(expanded?1:0,new Duration(TimeSpan.FromMilliseconds(220))) { BeginTime=TimeSpan.FromMilliseconds(expanded?160:0) });
    }
   }
+  var stabilityClock=System.Diagnostics.Stopwatch.StartNew();double lastHeartbeat=stabilityClock.Elapsed.TotalMilliseconds;int badHeartbeats=0,healthyHeartbeats=0;
+  var stabilityTimer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal){Interval=TimeSpan.FromMilliseconds(250)};
+  stabilityTimer.Tick+=(_,_)=>{double now=stabilityClock.Elapsed.TotalMilliseconds;double gap=now-lastHeartbeat;lastHeartbeat=now;if(!Enabled("smartStability")||!window.IsVisible){stabilityStage=0;badHeartbeats=healthyHeartbeats=0;return;}if(gap>450&&gap<10000){badHeartbeats++;healthyHeartbeats=0;}else if(gap<=350){healthyHeartbeats++;if(healthyHeartbeats%4==0)badHeartbeats=Math.Max(0,badHeartbeats-1);}else{healthyHeartbeats=0;}if(badHeartbeats>=3){stabilityStage=Math.Min(3,stabilityStage+1);badHeartbeats=0;healthyHeartbeats=0;if(stabilityStage==3&&!seeking&&!volume.IsMouseCaptureWithin)Expand(false);}if(stabilityStage==3&&isExpanded&&!seeking&&!volume.IsMouseCaptureWithin)Expand(false);if(healthyHeartbeats>=80){stabilityStage=Math.Max(0,stabilityStage-1);healthyHeartbeats=0;}stabilityStatus.Text=stabilityStage switch{1=>"Stability: reduced rendering",2=>"Stability: effects suspended",3=>"Stability: compact safe mode",_=>"Stability: normal"};};
+  stabilityTimer.Start();window.Closed+=(_,_)=>stabilityTimer.Stop();
   collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin) Expand(false); };
   bubble.MouseEnter+=(_,_)=> { collapseTimer.Stop(); Expand(true); };
   bubble.MouseLeave+=(_,_)=> { collapseTimer.Stop(); collapseTimer.Start(); };
