@@ -8,15 +8,22 @@ internal static class Program {
  [System.Runtime.InteropServices.DllImport("user32.dll")]
  static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
  static void Media(byte key) { keybd_event(key,0,0,UIntPtr.Zero); keybd_event(key,0,2,UIntPtr.Zero); }
+ static class VM {
+  [System.Runtime.InteropServices.DllImport("VoicemeeterRemote64.dll")] internal static extern int VBVMR_Login();
+  [System.Runtime.InteropServices.DllImport("VoicemeeterRemote64.dll")] internal static extern int VBVMR_Logout();
+  [System.Runtime.InteropServices.DllImport("VoicemeeterRemote64.dll")] internal static extern int VBVMR_IsParametersDirty();
+  [System.Runtime.InteropServices.DllImport("VoicemeeterRemote64.dll",CharSet=System.Runtime.InteropServices.CharSet.Ansi)] internal static extern int VBVMR_GetParameterFloat(string name,out float value);
+  [System.Runtime.InteropServices.DllImport("VoicemeeterRemote64.dll",CharSet=System.Runtime.InteropServices.CharSet.Ansi)] internal static extern int VBVMR_SetParameterFloat(string name,float value);
+ }
  [STAThread] static void Main(string[] args) {
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-  var window = new Window { Title="Eclipse Island Alpha", Width=480, Height=250, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
+  var window = new Window { Title="Eclipse Island Alpha", Width=480, Height=280, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
   var area=SystemParameters.WorkArea;
   window.Left=area.Left+(area.Width-window.Width)/2; window.Top=area.Top+8;
   var panel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center };
-  panel.Children.Add(new TextBlock { Text="Eclipse Island  •  Alpha 3.3", Foreground=Brushes.White, FontSize=15, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(12) });
+  panel.Children.Add(new TextBlock { Text="Eclipse Island  •  Alpha 3.4", Foreground=Brushes.White, FontSize=15, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(12) });
   var hide=new Button { Content="Hide", Margin=new Thickness(5), Padding=new Thickness(8) };
   var exit=new Button { Content="Exit", Margin=new Thickness(5), Padding=new Thickness(8) };
   var bars=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Center };
@@ -39,15 +46,22 @@ internal static class Program {
   if(output.SelectedIndex<0&&output.Items.Count>0)output.SelectedIndex=0;
   var nativeRow=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center };
   foreach(var item in new (string label,byte key)[]{("Windows Vol −",0xAE),("Windows Vol +",0xAF)}) {var b=new Button{Content=item.label,Margin=new Thickness(4)};byte k=item.key;b.Click+=(_,_)=>Media(k);nativeRow.Children.Add(b);}
+  bool vmConnected=false;
+  try {
+   var dll=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"VB","Voicemeeter","VoicemeeterRemote64.dll");
+   if(System.IO.File.Exists(dll)) System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(typeof(Program).Assembly,(name,assembly,search)=>name=="VoicemeeterRemote64.dll"?System.Runtime.InteropServices.NativeLibrary.Load(dll):IntPtr.Zero);
+   vmConnected=VM.VBVMR_Login()==0;
+  } catch {}
+  var vmMode=new CheckBox { Content="Voicemeeter A1 master",Foreground=Brushes.White,HorizontalAlignment=HorizontalAlignment.Center,IsEnabled=vmConnected,IsChecked=vmConnected };
   bool syncing=false;
-  volume.ValueChanged+=(_,_)=>{if(syncing)return;try{var d=(MMDevice?)output.SelectedItem ?? throw new InvalidOperationException("Select output");d.AudioEndpointVolume.MasterVolumeLevelScalar=(float)(volume.Value/100);volumeText.Text=$"{d.AudioEndpointVolume.MasterVolumeLevelScalar*100:0}%";}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
+  volume.ValueChanged+=(_,_)=>{if(syncing)return;try{if(vmMode.IsChecked==true){float gain=(float)(volume.Value<=0?-60:20*Math.Log10(volume.Value/100));if(VM.VBVMR_SetParameterFloat("Bus[0].Gain",gain)!=0)throw new InvalidOperationException("Voicemeeter gain failed");volumeText.Text=$"{volume.Value:0}%";return;}var d=(MMDevice?)output.SelectedItem ?? throw new InvalidOperationException("Select output");d.AudioEndpointVolume.MasterVolumeLevelScalar=(float)(volume.Value/100);volumeText.Text=$"{d.AudioEndpointVolume.MasterVolumeLevelScalar*100:0}%";}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
   volume.PreviewMouseLeftButtonDown+=(_,e)=>{var pos=e.GetPosition(volume);volume.Value=Math.Clamp(pos.X/Math.Max(1,volume.ActualWidth)*100,0,100);};
   volume.PreviewMouseWheel+=(_,e)=>{volume.Value=Math.Clamp(volume.Value+(e.Delta>0?2:-2),0,100);e.Handled=true;};
   var audioTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(80) };
   double level=0; int tick=0;
-  audioTimer.Tick+=(_,_)=>{try{var d=(MMDevice?)output.SelectedItem ?? throw new InvalidOperationException("Select output");level=level*.65+d.AudioMeterInformation.MasterPeakValue*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));if(tick%6==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=d.AudioEndpointVolume.MasterVolumeLevelScalar*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch{foreach(var bar in meters)bar.Height=3;}};
+  audioTimer.Tick+=(_,_)=>{try{var d=(MMDevice?)output.SelectedItem ?? throw new InvalidOperationException("Select output");level=level*.65+d.AudioMeterInformation.MasterPeakValue*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));if(tick%6==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{if(vmMode.IsChecked==true){VM.VBVMR_IsParametersDirty();if(VM.VBVMR_GetParameterFloat("Bus[0].Gain",out float gain)==0)volume.Value=gain<=-59?0:Math.Clamp(100*Math.Pow(10,gain/20),0,100);}else volume.Value=d.AudioEndpointVolume.MasterVolumeLevelScalar*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch{foreach(var bar in meters)bar.Height=3;}};
   audioTimer.Start();
-  var content=new StackPanel { VerticalAlignment=VerticalAlignment.Center }; content.Children.Add(panel); content.Children.Add(mediaPanel); content.Children.Add(output);content.Children.Add(volumeRow);content.Children.Add(nativeRow); output.Visibility=nativeRow.Visibility=volumeRow.Visibility=Visibility.Collapsed;
+  var content=new StackPanel { VerticalAlignment=VerticalAlignment.Center }; content.Children.Add(panel); content.Children.Add(mediaPanel); content.Children.Add(vmMode);content.Children.Add(output);content.Children.Add(volumeRow);content.Children.Add(nativeRow); vmMode.Visibility=output.Visibility=nativeRow.Visibility=volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;
   var bubble=new Border { Width=320, Height=48, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
@@ -56,13 +70,13 @@ internal static class Program {
   void Expand(bool expanded) {
    if(isExpanded==expanded) return;
    isExpanded=expanded;
-   double width=expanded?460:320, height=expanded?235:48;
+   double width=expanded?460:320, height=expanded?260:48;
    var duration=new Duration(TimeSpan.FromMilliseconds(expanded?420:360));
    var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
    bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Height,height,duration){EasingFunction=ease});
    if(expanded) mediaPanel.Visibility=Visibility.Visible;
-   output.Visibility=nativeRow.Visibility=volumeRow.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
+   vmMode.Visibility=output.Visibility=nativeRow.Visibility=volumeRow.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
    mediaPanel.IsHitTestVisible=expanded;
    var fade=new System.Windows.Media.Animation.DoubleAnimation(expanded?1:0,new Duration(TimeSpan.FromMilliseconds(220)));
    fade.Completed+=(_,_)=> { if(!isExpanded) mediaPanel.Visibility=Visibility.Collapsed; };
@@ -87,6 +101,6 @@ internal static class Program {
   if (Array.Exists(args,a=>a=="--smoke-test")) {
    window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}; timer.Start(); };
   }
-  window.Show(); app.Run(); tray.Visible=false;
+  window.Show(); app.Run(); if(vmConnected)VM.VBVMR_Logout(); tray.Visible=false;
  }
 }
