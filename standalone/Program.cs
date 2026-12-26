@@ -63,7 +63,7 @@ internal static class Program {
 </ResourceDictionary>
 """);app.Resources.MergedDictionaries.Add(darkResources);
 
-  var window = new Window { Title="Eclipse Island Alpha", Width=540, Height=410, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
+  var window = new Window { Title="Eclipse Island Alpha", Width=740, Height=410, ShowActivated=false, WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Topmost=true, ShowInTaskbar=false, Background=Brushes.Transparent, AllowsTransparency=true };
   var area=SystemParameters.WorkArea;
   window.Left=area.Left+(area.Width-window.Width)/2; window.Top=area.Top+8;
   var panel=new StackPanel { Height=40, Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center };
@@ -358,14 +358,14 @@ internal static class Program {
   var celsius=new CheckBox{Content="Use Celsius",Foreground=Brushes.White,IsChecked=Enabled("weatherC")};locationPage.Children.Add(celsius);celsius.Click+=(_,_)=>{prefs["weatherC"]=celsius.IsChecked==true;SavePrefs();};
   weatherButton.Click+=async (_,_)=>await RefreshWeather();
   locationPage.Children.Add(new TextBlock{Text="Weather lookup shares the selected city and its approximate coordinates with Open-Meteo.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
-  var settingsBody=new Grid();settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(132)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+  var settingsBody=new Grid();settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
   var categories=new StackPanel{Margin=new Thickness(0,0,8,0)};
   var pages=new (string name,StackPanel panel)[]{("General",generalSection),("Appearance",appearance),("Performance",hardware),("Intelligence",intelligence),("Modules",modules),("Automation",automation),("Permissions",compatibility),("Security",security),("Location",locationPage),("Updates",updateSection),("Recovery",recovery)};
   var pageHost=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch};
   var navButtons=new System.Collections.Generic.List<Button>();
   var sectionTitle=new TextBlock{Foreground=Brushes.White,FontSize=17,Margin=new Thickness(0,0,0,8)};
   void ShowSection(int index){pageHost.Content=null;foreach(var entry in pages)entry.panel.Visibility=Visibility.Visible;pageHost.Content=pages[index].panel;sectionTitle.Text=pages[index].name;for(int j=0;j<navButtons.Count;j++){navButtons[j].Foreground=j==index?new SolidColorBrush(Color.FromRgb(175,160,255)):Brushes.White;navButtons[j].FontWeight=j==index?FontWeights.SemiBold:FontWeights.Normal;navButtons[j].Background=j==index?new SolidColorBrush(Color.FromRgb(45,40,62)):Brushes.Transparent;}if(pages[index].name=="Permissions")_ = CheckAccess();}
-  for(int i=0;i<pages.Length;i++){int index=i;var b=new Button{Content=pages[i].name,Margin=new Thickness(0,2,0,2),Width=124,Height=32};Round(b);b.Width=124;b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Padding=new Thickness(10,0,4,0);b.FontSize=13;var navTemplate=new ControlTemplate(typeof(Button));var navBorder=new FrameworkElementFactory(typeof(Border));navBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(8));navBorder.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});var navPresenter=new FrameworkElementFactory(typeof(ContentPresenter));navPresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);navPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);navPresenter.SetValue(FrameworkElement.MarginProperty,new Thickness(10,0,4,0));navBorder.AppendChild(navPresenter);navTemplate.VisualTree=navBorder;b.Template=navTemplate;b.Background=Brushes.Transparent;b.Click+=(_,_)=>ShowSection(index);navButtons.Add(b);categories.Children.Add(b);}
+  for(int i=0;i<pages.Length;i++){int index=i;var b=new Button{Content=pages[i].name,Margin=new Thickness(0,2,0,2),Width=154,Height=32};Round(b);b.Width=154;b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Padding=new Thickness(10,0,4,0);b.FontSize=13;var navTemplate=new ControlTemplate(typeof(Button));var navBorder=new FrameworkElementFactory(typeof(Border));navBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(8));navBorder.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});var navPresenter=new FrameworkElementFactory(typeof(ContentPresenter));navPresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);navPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);navPresenter.SetValue(FrameworkElement.MarginProperty,new Thickness(10,0,4,0));navBorder.AppendChild(navPresenter);navTemplate.VisualTree=navBorder;b.Template=navTemplate;b.Background=Brushes.Transparent;b.Click+=(_,_)=>ShowSection(index);navButtons.Add(b);categories.Children.Add(b);}
   var detail=new StackPanel{Margin=new Thickness(8,0,4,0)};detail.Children.Add(sectionTitle);detail.Children.Add(pageHost);
   settingsBody.Children.Add(new ScrollViewer{Content=categories,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});var detailScroll=new ScrollViewer{Content=detail,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};Grid.SetColumn(detailScroll,1);settingsBody.Children.Add(detailScroll);
   settingsPage.Children.Add(settingsBody);ShowSection(0);
@@ -426,7 +426,7 @@ internal static class Program {
   var dragOption=new CheckBox{Content="Allow mouse dragging",Foreground=Brushes.White,IsChecked=Enabled("allowDrag"),Margin=new Thickness(4)};
   dragOption.Click+=(_,_)=>{prefs["allowDrag"]=dragOption.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};generalSection.Children.Insert(0,dragOption);
   bool isExpanded=false;
-  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:390;bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:390;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==2?700:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
   int stabilityStage=0;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
@@ -455,7 +455,7 @@ internal static class Program {
    if(expanded&&stabilityStage>=3)return;
    if(isExpanded==expanded) return;
    isExpanded=expanded;
-   double width=expanded?480:240, height=expanded?260:40;
+   double width=expanded?(selectedTab==2?700:480):240, height=expanded?(selectedTab==2?390:selectedTab==1?350:260):40;
    var duration=new Duration(TimeSpan.FromMilliseconds(manualSafeMode||stabilityStage>=2?0:expanded?360:320));
    var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
