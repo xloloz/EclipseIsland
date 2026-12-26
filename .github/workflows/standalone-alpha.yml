@@ -27,6 +27,9 @@ jobs:
           $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList '--smoke-test' -PassThru
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Exit timed out' }
           if ($p.ExitCode -ne 0) { throw "Exit code $($p.ExitCode)" }
+      - name: Include optional Spotify bridge setup
+        shell: pwsh
+        run: Copy-Item standalone/spicetify alpha-output/spicetify -Recurse
       - uses: actions/upload-artifact@v4
         with:
           name: EclipseIsland-6.1.0-alpha-win-x64
