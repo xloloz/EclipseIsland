@@ -127,7 +127,39 @@ internal static class Program {
   var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=40,Visibility=Visibility.Collapsed};
   var settingsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(18,4,18,10)};
   var settingsLabel=new TextBlock{Text="Eclipse Island",Foreground=Brushes.White,FontSize=18,Margin=new Thickness(0,0,0,12)};
-  settingsPage.Children.Add(settingsLabel);var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(hide);actions.Children.Add(exit);settingsPage.Children.Add(actions);hide.Width=110;exit.Width=110;
+  settingsPage.Children.Add(settingsLabel);
+  var updateStatus=new TextBlock{Text="Alpha 8 · Standalone beta channel",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
+  var updateButton=new Button{Content="Check for updates",Height=30,Margin=new Thickness(0,0,0,6)};Round(updateButton);
+  settingsPage.Children.Add(updateStatus);settingsPage.Children.Add(updateButton);
+  bool checkingUpdate=false;
+  async System.Threading.Tasks.Task CheckUpdate(){
+   if(checkingUpdate)return;checkingUpdate=true;updateButton.IsEnabled=false;updateStatus.Text="Checking signed beta releases…";
+   try{
+    using var keyStream=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("Eclipse.UpdatePublicKey.xml")??throw new InvalidOperationException("Publisher key unavailable");
+    using var reader=new System.IO.StreamReader(keyStream);using var rsa=System.Security.Cryptography.RSA.Create();rsa.FromXmlString(await reader.ReadToEndAsync());
+    using var http=new System.Net.Http.HttpClient{Timeout=TimeSpan.FromSeconds(20)};http.DefaultRequestHeaders.UserAgent.ParseAdd("EclipseIsland-Updater/8");
+    using var releases=System.Text.Json.JsonDocument.Parse(await http.GetStringAsync("https://api.github.com/repos/xloloz/EclipseIsland/releases?per_page=100"));
+    var current=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version??new Version(6,1,8,0);
+    Version? newest=null;
+    foreach(var release in releases.RootElement.EnumerateArray()){
+     if(release.GetProperty("draft").GetBoolean()||!release.GetProperty("prerelease").GetBoolean())continue;
+     string tag=release.GetProperty("tag_name").GetString()??"";
+     if(!tag.StartsWith("standalone-beta-",StringComparison.Ordinal)||!Version.TryParse(tag.Substring(16),out var version)||version<=current||(newest!=null&&version<=newest))continue;
+     string url="https://github.com/xloloz/EclipseIsland/releases/download/"+tag+"/";
+     var bytes=await http.GetByteArrayAsync(url+"manifest.json");var sig=Convert.FromBase64String(await http.GetStringAsync(url+"manifest.sig"));
+     if(!rsa.VerifyData(bytes,sig,System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.RSASignaturePadding.Pkcs1))throw new InvalidOperationException("Invalid release signature");
+     using var manifest=System.Text.Json.JsonDocument.Parse(bytes);var m=manifest.RootElement;
+     if(m.GetProperty("channel").GetString()!="standalone-beta"||m.GetProperty("version").GetString()!=version.ToString()||m.GetProperty("filename").GetString()!="EclipseIsland.exe"||m.GetProperty("size").GetInt64()<=0||!System.Text.RegularExpressions.Regex.IsMatch(m.GetProperty("sha256").GetString()??"","^[a-fA-F0-9]{64}$"))throw new InvalidOperationException("Invalid release manifest");
+     newest=version;
+    }
+    updateStatus.Text=newest==null?"No newer beta found.":"Signed update "+newest+" available · installation pending";
+   }catch(Exception){updateStatus.Text="Update check unavailable or verification failed.";}finally{checkingUpdate=false;updateButton.IsEnabled=true;}
+  }
+  updateButton.Click+=async (_,_)=>await CheckUpdate();
+  var updateTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromHours(6)};updateTimer.Tick+=async (_,_)=>await CheckUpdate();updateTimer.Start();
+  window.Closed+=(_,_)=>updateTimer.Stop();
+  if(!Array.Exists(args,a=>a=="--smoke-test")){var initialCheck=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};initialCheck.Tick+=async (_,_)=>{initialCheck.Stop();await CheckUpdate();};initialCheck.Start();window.Closed+=(_,_)=>initialCheck.Stop();}
+  var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(hide);actions.Children.Add(exit);settingsPage.Children.Add(actions);hide.Width=110;exit.Width=110;
   var widgetsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(12,4,12,8)};
   var clockLabel=new TextBlock{Foreground=Brushes.White,FontSize=26,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(clockLabel);
   var dateLabel=new TextBlock{Foreground=Brushes.Silver,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(dateLabel);var calendar=new StackPanel{Width=350,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,8,0,0)};
@@ -156,7 +188,7 @@ internal static class Program {
   var glass=new LinearGradientBrush(Color.FromRgb(9,9,12),Color.FromRgb(14,14,18),90);bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[1].Color=Color.FromRgb((byte)(a.R/6),(byte)(a.G/6),(byte)(a.B/6));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   bool isExpanded=false;
-  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:175;bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:255;bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
   EventHandler render=(_,_)=>{
