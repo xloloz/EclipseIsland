@@ -2,7 +2,7 @@ name: Publish signed Eclipse Island release
 on:
   push:
     branches: [main]
-    paths: ['release-staging/EclipseIsland-V*.zip', 'release-staging/test-6.0.3.txt']
+    paths: ['release-staging/EclipseIsland-V*.zip']
   workflow_dispatch:
     inputs:
       version:
@@ -33,24 +33,6 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $latest -notmatch '^v(\d+\.\d+\.\d+)$') { throw 'Cannot verify latest stable version' }
           $current = [version]$Matches[1]
           $version = $env:REQUESTED_VERSION
-          if (!$version -and (Test-Path 'release-staging/test-6.0.3.txt') -and $current -eq [version]'6.0.2') {
-            $version = '6.0.3'
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            $source = (Resolve-Path 'release-staging/EclipseIsland-V6.0.1.zip').Path
-            $target = Join-Path (Resolve-Path 'release-staging').Path 'EclipseIsland-V6.0.3.zip'
-            $temp = Join-Path $env:RUNNER_TEMP 'eclipse-test-603'
-            [IO.Compression.ZipFile]::ExtractToDirectory($source,$temp)
-            $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false
-            foreach ($name in @('AutoUpdate.ps1','FixVolumeAndColors.ps1','Island.lua','Setup.ps1','V6-CHANGES.txt')) {
-              $file = Join-Path $temp $name
-              $body = [IO.File]::ReadAllText($file)
-              if (!$body.Contains('6.0.1')) { throw "Expected version missing in $name" }
-              if ($name -eq 'V6-CHANGES.txt') { $body = "6.0.3 automatic publishing test (version-only build)`r`n" + $body }
-              else { $body = $body.Replace('6.0.1','6.0.3') }
-              [IO.File]::WriteAllText($file,$body,$utf8)
-            }
-            [IO.Compression.ZipFile]::CreateFromDirectory($temp,$target)
-          }
           if (!$version) {
             $candidates = @(Get-ChildItem release-staging -File | ForEach-Object {
               if ($_.Name -match '^EclipseIsland-V(\d+\.\d+\.\d+)\.zip$') { [version]$Matches[1] }
