@@ -82,7 +82,7 @@ internal static class Program {
   var meters=new Border[5]; for(int i=0;i<5;i++){meters[i]=new Border{Width=4,Height=28,RenderTransformOrigin=new Point(.5,.5),RenderTransform=new ScaleTransform(1,.11),Margin=new Thickness(2,0,2,0),CornerRadius=new CornerRadius(2),Background=accent};bars.Children.Add(meters[i]);}
   var expandedBars=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=38,Margin=new Thickness(0,4,0,4)};
   var wideMeters=new Border[24];for(int i=0;i<24;i++){wideMeters[i]=new Border{Width=5,Height=36,RenderTransformOrigin=new Point(.5,.5),RenderTransform=new ScaleTransform(1,.11),Margin=new Thickness(2,0,2,0),CornerRadius=new CornerRadius(3),Background=accent,VerticalAlignment=VerticalAlignment.Center};expandedBars.Children.Add(wideMeters[i]);}
-  panel.Children.Add(bars); panel.Children.Add(hide); panel.Children.Add(exit);
+  panel.Children.Add(bars); compactTitle.Visibility=Visibility.Collapsed; panel.Width=200; panel.HorizontalAlignment=HorizontalAlignment.Stretch; panel.Children.Insert(1,new Border{Width=115});
   foreach(var b in new[]{hide,exit}) { Round(b); b.Width=48; b.Background=new SolidColorBrush(Color.FromRgb(42,42,48)); b.Foreground=Brushes.White; b.BorderThickness=new Thickness(0); b.Visibility=Visibility.Visible; b.Opacity=0; b.IsHitTestVisible=false; }
   var mediaPanel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, Opacity=0, IsHitTestVisible=false };
   foreach(var item in new (string label,byte key)[]{("⏮",0xB1),("▶ / Ⅱ",0xB3),("⏭",0xB0)}) {
@@ -124,9 +124,29 @@ internal static class Program {
    double peak=sample.peak;float actual=sample.actual;int count=sample.count;
    targetLevel=Math.Clamp(peak,0,1);bool linked=bridge.Read(out double spotifyVolume);if(linked){actual=(float)spotifyVolume;var t=bridge.NowPlaying;if(pendingSeek>=0&&(Math.Abs(t.Position-pendingSeek)<1500||DateTime.UtcNow>=seekUntil)){pendingSeek=-1;seekUntil=DateTime.MinValue;}string displayTitle=string.IsNullOrWhiteSpace(nativeTitle)?t.Title:nativeTitle;string displayArtist=string.IsNullOrWhiteSpace(nativeArtist)?t.Artist:nativeArtist;if(song.Text!=displayTitle)compactTitle.Text=song.Text=displayTitle;if(artist.Text!=displayArtist)artist.Text=displayArtist;if(playButton!=null&&displayedPlaying!=t.Playing){displayedPlaying=t.Playing;playButton.Content=MediaIcon(0xB3,t.Playing);}if(progress.IsVisible&&!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(time.IsVisible&&!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(nativeArt==null&&t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;void Tint(){try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(bitmap,new ScaleTransform(1.0/bitmap.PixelWidth,1.0/bitmap.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}if(bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();}catch{}}}volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(!linked&&DateTime.UtcNow>=volumeUntil&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
   audioTimer.Start();
-  var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel); content.Children.Add(trackRow);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); content.Children.Add(mediaPanel);trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
-  mediaPanel.Visibility=Visibility.Collapsed;
-  var bubble=new Border { Width=320, Height=48, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
+  var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=36,Visibility=Visibility.Collapsed};
+  var settingsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(20)};
+  var settingsLabel=new TextBlock{Text="Eclipse Island",Foreground=Brushes.White,FontSize=18,Margin=new Thickness(0,0,0,12)};
+  settingsPage.Children.Add(settingsLabel);settingsPage.Children.Add(hide);settingsPage.Children.Add(exit);
+  var widgetsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(20)};
+  var clockLabel=new TextBlock{Foreground=Brushes.White,FontSize=26,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(clockLabel);
+  var dateLabel=new TextBlock{Foreground=Brushes.Silver,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(dateLabel);
+  int selectedTab=0;
+  var tabButtons=new Button[3];
+  void SelectTab(int index){
+   selectedTab=index;var music=index==0?Visibility.Visible:Visibility.Collapsed;
+   trackRow.Visibility=expandedBars.Visibility=timeline.Visibility=mediaPanel.Visibility=volumeRow.Visibility=music;
+   settingsPage.Visibility=index==2?Visibility.Visible:Visibility.Collapsed;
+   widgetsPage.Visibility=index==1?Visibility.Visible:Visibility.Collapsed;
+   clockLabel.Text=DateTime.Now.ToString("h:mm tt");dateLabel.Text=DateTime.Now.ToString("dddd, MMMM d");
+   for(int i=0;i<3;i++)if(tabButtons[i]!=null)tabButtons[i].Background=i==index?new SolidColorBrush(Color.FromRgb(65,65,72)):Brushes.Transparent;
+  }
+  string[] tabNames={"Music","Widgets","Settings"};string[] tabPaths={"M 8,3 L 18,1 18,14 14,17 10,16 10,13 15,11 15,5 8,7 8,17 4,20 0,19 0,16 5,14 5,4 Z","M 1,1 H 9 V 9 H 1 Z M 12,1 H 20 V 9 H 12 Z M 1,12 H 9 V 20 H 1 Z M 12,12 H 20 V 20 H 12 Z","M 1,3 H 20 V 5 H 1 Z M 1,9 H 20 V 11 H 1 Z M 1,15 H 20 V 17 H 1 Z M 5,1 H 8 V 7 H 5 Z M 13,7 H 16 V 13 H 13 Z M 7,13 H 10 V 19 H 7 Z"};
+  for(int i=0;i<3;i++){int index=i;var b=new Button{Width=42,Height=28,Margin=new Thickness(3),ToolTip=tabNames[i],Content=new System.Windows.Shapes.Path{Data=Geometry.Parse(tabPaths[i]),Fill=Brushes.White,Width=14,Height=14,Stretch=Stretch.Uniform}};Round(b);tabButtons[i]=b;b.Click+=(_,_)=>SelectTab(index);tabs.Children.Add(b);}
+  var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel);content.Children.Add(tabs); content.Children.Add(trackRow);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); content.Children.Add(mediaPanel);trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
+  mediaPanel.Visibility=Visibility.Collapsed;content.Children.Add(widgetsPage);content.Children.Add(settingsPage);
+  var bubble=new Border { Width=240, Height=48, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
+  var glass=new LinearGradientBrush(Color.FromRgb(9,9,12),Color.FromRgb(24,24,28),90);bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[1].Color=Color.FromRgb((byte)(a.R/5),(byte)(a.G/5),(byte)(a.B/5));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(70,255,255,255));bubble.BorderThickness=new Thickness(1);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   bool isExpanded=false;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
@@ -139,7 +159,7 @@ internal static class Program {
    level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
    if(level<.002&&targetLevel<.002){if(level==0)return;level=0;}
    for(int i=0;i<5;i++)((ScaleTransform)meters[i].RenderTransform).ScaleY=(3+level*25*(.65+.35*Math.Sin(now*9+i)))/28;
-   if(isExpanded)for(int i=0;i<24;i++)((ScaleTransform)wideMeters[i].RenderTransform).ScaleY=(4+level*32*(.55+.45*Math.Sin(now*8+i*.7)))/36;
+   if(isExpanded&&selectedTab==0)for(int i=0;i<24;i++)((ScaleTransform)wideMeters[i].RenderTransform).ScaleY=(4+level*32*(.55+.45*Math.Sin(now*8+i*.7)))/36;
   };
   bool renderAttached=false;
   void UpdateRendering(){if(window.IsVisible&&!renderAttached){CompositionTarget.Rendering+=render;renderAttached=true;}else if(!window.IsVisible&&renderAttached){CompositionTarget.Rendering-=render;renderAttached=false;}}
@@ -150,12 +170,13 @@ internal static class Program {
   void Expand(bool expanded) {
    if(isExpanded==expanded) return;
    isExpanded=expanded;
-   double width=expanded?460:320, height=expanded?320:48;
+   double width=expanded?460:240, height=expanded?320:48;
    var duration=new Duration(TimeSpan.FromMilliseconds(expanded?360:320));
    var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
    bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Height,height,duration){EasingFunction=ease});
-   if(expanded) mediaPanel.Visibility=Visibility.Visible;
+   panel.Visibility=expanded?Visibility.Collapsed:Visibility.Visible;tabs.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
+   if(expanded) SelectTab(0);else{settingsPage.Visibility=widgetsPage.Visibility=Visibility.Collapsed;}
    expandedBars.Visibility=trackRow.Visibility=timeline.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
    volumeRow.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
    mediaPanel.IsHitTestVisible=expanded;
