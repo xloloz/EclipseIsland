@@ -367,6 +367,28 @@ internal static class Program {
   var remoteConsent=new CheckBox{Content="Send crash timestamps, exception types and Eclipse version to the saved receiver",Foreground=Brushes.White,IsChecked=Enabled("remoteDiagnostics"),Margin=new Thickness(0,6,0,6)};recovery.Children.Add(remoteConsent);clearCredentials.Click+=(_,_)=>{remoteConsent.IsChecked=Enabled("remoteDiagnostics");};remoteConsent.Click+=(_,_)=>{prefs["remoteDiagnostics"]=remoteConsent.IsChecked==true;SavePrefs();};
   saveEndpoint.Click+=(_,_)=>{try{if(!Uri.TryCreate(endpointInput.Text.Trim(),UriKind.Absolute,out var uri)||uri.Scheme!="https"||!string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment)){recoveryStatus.Text="Enter a valid HTTPS receiver without credentials or query parameters.";return;}System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(endpointPath)!);if(!System.IO.File.Exists(endpointPath)||System.IO.File.ReadAllText(endpointPath).Trim()!=uri.AbsoluteUri)System.IO.File.Delete(credentialPath);System.IO.File.WriteAllText(endpointPath,uri.AbsoluteUri);prefs["remoteDiagnostics"]=false;SavePrefs();remoteConsent.IsChecked=false;recoveryStatus.Text="Receiver saved. Enable reporting only if you trust this receiver.";}catch{recoveryStatus.Text="Could not save receiver.";}};
   bool reportBusy=false;
+  // A privately delivered, per-tester invitation is imported only with explicit consent.
+  var enrollButton=new Button{Content="Activate beta reporting",Width=230};Round(enrollButton);recovery.Children.Add(enrollButton);
+  void ImportInvitation(string file){
+   try{
+    if(System.IO.File.Exists(credentialPath)) {recoveryStatus.Text="Reporting credentials already saved.";return;}
+    if(new System.IO.FileInfo(file).Length>4096)throw new InvalidOperationException();
+    var invite=System.Text.Json.JsonSerializer.Deserialize<string[]>(System.IO.File.ReadAllText(file));
+    if(invite==null||invite.Length!=2||!invite[0].EndsWith(".access",StringComparison.Ordinal)||invite[1].Length<16||invite[1].Length>512)throw new InvalidOperationException();
+    const string trusted="https://eclipse-diagnostics.monzterrocks.workers.dev/report";
+    if(CredentialScope()!=trusted)throw new InvalidOperationException();
+    if(System.Windows.MessageBox.Show("Enable automatic beta crash reporting? Eclipse sends crash timestamps, exception types and version to the developer's private receiver. You can disable this in Recovery.","Eclipse beta reporting",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+    var bytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(invite);
+    try{System.IO.File.WriteAllBytes(credentialPath,System.Security.Cryptography.ProtectedData.Protect(bytes,CredentialEntropy(),System.Security.Cryptography.DataProtectionScope.CurrentUser));}finally{Array.Clear(bytes,0,bytes.Length);}
+    prefs["remoteDiagnostics"]=true;SavePrefs();remoteConsent.IsChecked=true;
+    recoveryStatus.Text="Beta reporting activated. Delete the private invitation file after activation.";
+   }catch{recoveryStatus.Text="Invitation invalid or receiver not configured. Contact developer.";}
+  }
+  enrollButton.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFileDialog{Filter="Eclipse invitation (*.eclipse-invite)|*.eclipse-invite"};if(picker.ShowDialog()==true)ImportInvitation(picker.FileName);};
+  if(!Array.Exists(args,a=>a=="--smoke-test")&&!System.IO.File.Exists(credentialPath)){
+   var invitation=System.IO.Path.Combine(AppContext.BaseDirectory,"beta.eclipse-invite");
+   if(System.IO.File.Exists(invitation))window.Loaded+=(_,_)=>ImportInvitation(invitation);
+  }
   var reportTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(2)};
   reportTimer.Tick+=async (_,_)=>{if(reportBusy||!Enabled("remoteDiagnostics"))return;reportBusy=true;try{if(!System.IO.File.Exists(endpointPath)||!System.IO.File.Exists(crashPath))return;var endpoint=System.IO.File.ReadAllText(endpointPath).Trim();if(!Uri.TryCreate(endpoint,UriKind.Absolute,out var uri)||uri.Scheme!="https"||!string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment))return;var history=System.IO.File.ReadAllText(crashPath);if(history.Length>12000)history=history.Substring(history.Length-12000);var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(endpoint+"\n"+history)));var receipt=endpointPath+".receipt";if(System.IO.File.Exists(receipt)&&System.IO.File.ReadAllText(receipt)==hash)return;using var handler=new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false};using var http=new System.Net.Http.HttpClient(handler){Timeout=TimeSpan.FromSeconds(10)};using var payload=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(new{reportId=hash,version=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(),crashes=history}),System.Text.Encoding.UTF8,"application/json");using var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,uri){Content=payload};AddReportAuth(req);using var response=await http.SendAsync(req);if(response.IsSuccessStatusCode){System.IO.File.WriteAllText(receipt,hash);recoveryStatus.Text="Diagnostic report accepted by receiver.";}else recoveryStatus.Text="Diagnostic receiver unavailable; will retry.";}catch{recoveryStatus.Text="Diagnostic submission failed; will retry.";}finally{reportBusy=false;}};
   if(!Array.Exists(args,a=>a=="--smoke-test"))reportTimer.Start();window.Closed+=(_,_)=>reportTimer.Stop();
