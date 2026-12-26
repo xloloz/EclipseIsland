@@ -9,6 +9,11 @@ export default {
   try {
    const path = new URL(req.url).pathname;
    if(req.method!=="POST" || !["/challenge","/activate"].includes(path)) return json({error:"Not found"},404);
+   if(!env.LICENSE_LIMITER)return json({error:"Service unavailable"},503);
+   const ip=req.headers.get("CF-Connecting-IP");
+   if(!ip)return json({error:"Service unavailable"},503);
+   const limit=await env.LICENSE_LIMITER.limit({key:ip});
+   if(!limit.success)return json({error:"Too many requests"},429);
    if(!req.headers.get("content-type")?.startsWith("application/json")) return json({error:"JSON required"},415);
    const reader=req.body?.getReader(); if(!reader)return json({error:"Missing body"},400);
    let size=0, chunks=[];
