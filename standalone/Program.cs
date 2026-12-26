@@ -73,7 +73,7 @@ internal static class Program {
   bool syncing=false;
   DateTime volumeUntil=DateTime.MinValue;
   var volumeSyncTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
-  volumeSyncTimer.Tick+=(_,_)=>{if(DateTime.UtcNow<volumeUntil||volume.IsMouseCaptureWithin)return;if(bridge.Read(out double v)){syncing=true;try{volume.Value=v*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}};
+  volumeSyncTimer.Tick+=(_,_)=>{if(!window.IsVisible||!volumeRow.IsVisible||DateTime.UtcNow<volumeUntil||volume.IsMouseCaptureWithin)return;if(bridge.Read(out double v)){syncing=true;try{if(Math.Abs(volume.Value-v*100)>.05)volume.Value=v*100;string label=$"{volume.Value:0}%";if(volumeText.Text!=label)volumeText.Text=label;}finally{syncing=false;}}};
   volumeSyncTimer.Start();
   void SpotifySessions(Action<AudioSessionControl> action) {
    using var devices=new MMDeviceEnumerator();
@@ -95,10 +95,10 @@ internal static class Program {
   var audioTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(180) };
   double level=0,targetLevel=0;
   bool polling=false;
-  audioTimer.Tick+=async (_,_)=>{if(polling)return;polling=true;try{
+  audioTimer.Tick+=async (_,_)=>{if(polling||!window.IsVisible)return;polling=true;try{
    var sample=await System.Threading.Tasks.Task.Run(()=>{double peak=0;float actual=0;int count=0;SpotifySessions(s=>{peak=Math.Max(peak,s.AudioMeterInformation.MasterPeakValue);actual=s.SimpleAudioVolume.Volume;count++;});return (peak,actual,count);});
    double peak=sample.peak;float actual=sample.actual;int count=sample.count;
-   targetLevel=Math.Clamp(peak,0,1);bool linked=bridge.Read(out double spotifyVolume);if(linked){actual=(float)spotifyVolume;var t=bridge.NowPlaying;if(song.Text!=t.Title)compactTitle.Text=song.Text=t.Title;if(artist.Text!=t.Artist)artist.Text=t.Artist;if(playButton!=null)playButton.Content=t.Playing?"Ⅱ":"▶";if(!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;void Tint(){try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(bitmap,new ScaleTransform(1.0/bitmap.PixelWidth,1.0/bitmap.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=Color.FromRgb((byte)Math.Max(65,(int)data[2]),(byte)Math.Max(65,(int)data[1]),(byte)Math.Max(65,(int)data[0]));}catch{}}if(bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();}catch{}}}volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(!linked&&DateTime.UtcNow>=volumeUntil&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
+   targetLevel=Math.Clamp(peak,0,1);bool linked=bridge.Read(out double spotifyVolume);if(linked){actual=(float)spotifyVolume;var t=bridge.NowPlaying;if(song.Text!=t.Title)compactTitle.Text=song.Text=t.Title;if(artist.Text!=t.Artist)artist.Text=t.Artist;if(playButton!=null){string icon=t.Playing?"Ⅱ":"▶";if(!Equals(playButton.Content,icon))playButton.Content=icon;}if(progress.IsVisible&&!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(time.IsVisible&&!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;void Tint(){try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(bitmap,new ScaleTransform(1.0/bitmap.PixelWidth,1.0/bitmap.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=Color.FromRgb((byte)Math.Max(65,(int)data[2]),(byte)Math.Max(65,(int)data[1]),(byte)Math.Max(65,(int)data[0]));}catch{}}if(bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();}catch{}}}volume.IsEnabled=count>0||linked;if(count==0&&!linked)volumeText.Text="Open Spotify";else if(!linked&&DateTime.UtcNow>=volumeUntil&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=actual*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
   audioTimer.Start();
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel); content.Children.Add(trackRow);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); content.Children.Add(mediaPanel);trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;
@@ -110,14 +110,17 @@ internal static class Program {
   EventHandler render=(_,_)=>{
    if(!window.IsVisible)return;
    double now=visualClock.Elapsed.TotalSeconds,dt=now-lastFrame;
-   if(dt<.015)return;
+   if(dt<(isExpanded?.016:.033))return;
    lastFrame=now;dt=Math.Min(dt,.1);
    level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
+   if(level<.002&&targetLevel<.002){if(level==0)return;level=0;}
    for(int i=0;i<5;i++)((ScaleTransform)meters[i].RenderTransform).ScaleY=(3+level*25*(.65+.35*Math.Sin(now*9+i)))/28;
    if(isExpanded)for(int i=0;i<24;i++)((ScaleTransform)wideMeters[i].RenderTransform).ScaleY=(4+level*32*(.55+.45*Math.Sin(now*8+i*.7)))/36;
   };
-  CompositionTarget.Rendering+=render;
-  window.Closed+=(_,_)=>CompositionTarget.Rendering-=render;
+  bool renderAttached=false;
+  void UpdateRendering(){if(window.IsVisible&&!renderAttached){CompositionTarget.Rendering+=render;renderAttached=true;}else if(!window.IsVisible&&renderAttached){CompositionTarget.Rendering-=render;renderAttached=false;}}
+  window.IsVisibleChanged+=(_,_)=>UpdateRendering();
+  window.Closed+=(_,_)=>{if(renderAttached)CompositionTarget.Rendering-=render;};
 
   var collapseTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(350) };
   void Expand(bool expanded) {
