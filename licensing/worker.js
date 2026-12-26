@@ -37,7 +37,16 @@ export default {
    if(!await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decode(b.signature),nonce))return json({error:"Activation denied"},403);
    const license=await env.DB.prepare("UPDATE licenses SET device_public_key=? WHERE id=? AND revoked=0 AND expires_at>? AND generation=? AND (device_public_key IS NULL OR device_public_key=?) RETURNING id,expires_at").bind(challenge.public_key,challenge.license_id,now,challenge.generation,challenge.public_key).first();
    if(!license)return json({error:"Activation denied"},403);
-   return json({active:true,expiresAt:license.expires_at});
+   const result={active:true,expiresAt:license.expires_at};
+   if(env.OFFLINE_SIGNING_KEY){
+    const signingKey=await crypto.subtle.importKey("pkcs8",decode(env.OFFLINE_SIGNING_KEY),{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
+    const payload=JSON.stringify({version:1,audience:"EclipseIsland",licenseId:license.id,device:await hash(challenge.public_key),issuedAt:now,expiresAt:Math.min(now+86400,license.expires_at)});
+    const bytes=enc.encode(payload);
+    const signature=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",signingKey,bytes);
+    const base64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
+    result.offlineAuthorization={payload:base64(bytes),signature:base64(signature)};
+   }
+   return json(result);
   }catch{return json({error:"Request failed"},500);}
  }
 };
