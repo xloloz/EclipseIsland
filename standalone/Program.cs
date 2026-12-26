@@ -16,7 +16,7 @@ internal static class Program {
   var area=SystemParameters.WorkArea;
   window.Left=area.Left+(area.Width-window.Width)/2; window.Top=area.Top+8;
   var panel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center };
-  panel.Children.Add(new TextBlock { Text="Eclipse Island  •  Alpha 3.2", Foreground=Brushes.White, FontSize=15, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(12) });
+  panel.Children.Add(new TextBlock { Text="Eclipse Island  •  Alpha 3.3", Foreground=Brushes.White, FontSize=15, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(12) });
   var hide=new Button { Content="Hide", Margin=new Thickness(5), Padding=new Thickness(8) };
   var exit=new Button { Content="Exit", Margin=new Thickness(5), Padding=new Thickness(8) };
   var bars=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Center };
@@ -32,15 +32,22 @@ internal static class Program {
   var volume=new Slider { Minimum=0,Maximum=100,Width=220,Margin=new Thickness(8),Foreground=new SolidColorBrush(Color.FromRgb(30,215,96)),IsMoveToPointEnabled=true };
   var volumeText=new TextBlock { Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Text="Volume" };
   var volumeRow=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center };volumeRow.Children.Add(volume);volumeRow.Children.Add(volumeText);
+  var output=new ComboBox { Width=310,Margin=new Thickness(4),DisplayMemberPath="FriendlyName" };
+  var endpoints=devices.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active);
+  foreach(var endpoint in endpoints) output.Items.Add(endpoint);
+  try { using var def=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia); foreach(MMDevice endpoint in output.Items) if(endpoint.ID==def.ID) output.SelectedItem=endpoint; } catch {}
+  if(output.SelectedIndex<0&&output.Items.Count>0)output.SelectedIndex=0;
+  var nativeRow=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center };
+  foreach(var item in new (string label,byte key)[]{("Windows Vol −",0xAE),("Windows Vol +",0xAF)}) {var b=new Button{Content=item.label,Margin=new Thickness(4)};byte k=item.key;b.Click+=(_,_)=>Media(k);nativeRow.Children.Add(b);}
   bool syncing=false;
-  volume.ValueChanged+=(_,_)=>{if(syncing)return;try{using var d=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Console);d.AudioEndpointVolume.MasterVolumeLevelScalar=(float)(volume.Value/100);volumeText.Text=$"{volume.Value:0}%";}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
+  volume.ValueChanged+=(_,_)=>{if(syncing)return;try{var d=(MMDevice?)output.SelectedItem ?? throw new InvalidOperationException("Select output");d.AudioEndpointVolume.MasterVolumeLevelScalar=(float)(volume.Value/100);volumeText.Text=$"{d.AudioEndpointVolume.MasterVolumeLevelScalar*100:0}%";}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}};
   volume.PreviewMouseLeftButtonDown+=(_,e)=>{var pos=e.GetPosition(volume);volume.Value=Math.Clamp(pos.X/Math.Max(1,volume.ActualWidth)*100,0,100);};
   volume.PreviewMouseWheel+=(_,e)=>{volume.Value=Math.Clamp(volume.Value+(e.Delta>0?2:-2),0,100);e.Handled=true;};
   var audioTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(80) };
   double level=0; int tick=0;
-  audioTimer.Tick+=(_,_)=>{try{using var d=devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Console);level=level*.65+d.AudioMeterInformation.MasterPeakValue*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));if(tick%6==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=d.AudioEndpointVolume.MasterVolumeLevelScalar*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch{foreach(var bar in meters)bar.Height=3;}};
+  audioTimer.Tick+=(_,_)=>{try{var d=(MMDevice?)output.SelectedItem ?? throw new InvalidOperationException("Select output");level=level*.65+d.AudioMeterInformation.MasterPeakValue*.35;tick++;for(int i=0;i<5;i++)meters[i].Height=3+level*25*(.65+.35*Math.Sin(tick*.7+i));if(tick%6==0&&!volume.IsMouseCaptureWithin&&!volume.IsMouseOver){syncing=true;try{volume.Value=d.AudioEndpointVolume.MasterVolumeLevelScalar*100;volumeText.Text=$"{volume.Value:0}%";}finally{syncing=false;}}}catch{foreach(var bar in meters)bar.Height=3;}};
   audioTimer.Start();
-  var content=new StackPanel { VerticalAlignment=VerticalAlignment.Center }; content.Children.Add(panel); content.Children.Add(mediaPanel); content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
+  var content=new StackPanel { VerticalAlignment=VerticalAlignment.Center }; content.Children.Add(panel); content.Children.Add(mediaPanel); content.Children.Add(output);content.Children.Add(volumeRow);content.Children.Add(nativeRow); output.Visibility=nativeRow.Visibility=volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;
   var bubble=new Border { Width=320, Height=48, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
@@ -49,13 +56,13 @@ internal static class Program {
   void Expand(bool expanded) {
    if(isExpanded==expanded) return;
    isExpanded=expanded;
-   double width=expanded?460:320, height=expanded?210:48;
+   double width=expanded?460:320, height=expanded?235:48;
    var duration=new Duration(TimeSpan.FromMilliseconds(expanded?420:360));
    var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
    bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Height,height,duration){EasingFunction=ease});
    if(expanded) mediaPanel.Visibility=Visibility.Visible;
-   volumeRow.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
+   output.Visibility=nativeRow.Visibility=volumeRow.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
    mediaPanel.IsHitTestVisible=expanded;
    var fade=new System.Windows.Media.Animation.DoubleAnimation(expanded?1:0,new Duration(TimeSpan.FromMilliseconds(220)));
    fade.Completed+=(_,_)=> { if(!isExpanded) mediaPanel.Visibility=Visibility.Collapsed; };
