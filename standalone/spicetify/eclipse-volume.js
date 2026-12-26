@@ -9,6 +9,8 @@
   let metadata={title:"Spotify",artist:"",art:""};
   function refreshMetadata(){
     try{
+      const media=navigator.mediaSession?.metadata;
+      if(media?.title){let art=media.artwork?.slice().reverse().find(a=>a.src)?.src||"";if(art.startsWith("spotify:image:"))art="https://i.scdn.co/image/"+art.split(":").pop();metadata={title:media.title,artist:media.artist||"",art};return;}
       const state=P.data||{};const item=state.item||state.track||state.contextTrack||{};const m=item.metadata||{};
       const current=Spicetify.Platform?.PlayerAPI?._state?.item||{};
       const title=m.title||item.name||item.title||current.name||current.metadata?.title||"";
@@ -17,8 +19,8 @@
       if(typeof art!=="string")art="";
       if(art.startsWith("spotify:image:"))art="https://i.scdn.co/image/"+art.split(":").pop();
       if(!title){
-        const link=document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-link"]');
-        const artistNode=document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-info-artist"]');
+        const link=document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-link"], [data-testid="now-playing-widget"] a[href*="/track/"], [data-testid="now-playing-widget"] a[href*="/episode/"]');
+        const artistNode=document.querySelector('[data-testid="now-playing-widget"] [data-testid="context-item-info-artist"], [data-testid="now-playing-widget"] a[href*="/artist/"]');
         const img=document.querySelector('[data-testid="now-playing-widget"] img');
         metadata={title:link?.textContent?.trim()||"Spotify",artist:artistNode?.textContent?.trim()||"",art:art||img?.currentSrc||""};
       }else metadata={title,artist,art};
