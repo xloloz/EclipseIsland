@@ -11,3 +11,7 @@ User-reported Windows acceptance tests, 2026-12-26:
 - Relaunch without Rainmeter: PASS
 
 These results apply to the minimal alpha only. Media, gaming, signed automatic updates, migration and installer remain unverified and are required before stable release.
+
+## Alpha 2.2
+Commit: 26dc4124be812e25bf5962b1f250d84a9e95f069
+Automated build passed; user confirmed smooth bubble animation on Windows. Preserve fixed outer bounds and soft easing in subsequent builds. Other Alpha 2.2 controls not independently reverified.
