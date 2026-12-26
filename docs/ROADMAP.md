@@ -75,3 +75,12 @@ Reference: https://notchpixel.com/ (public feature descriptions only; original E
 - Later optional modules: paired phone remote and expiring local file transfer, desktop widgets, web drawer, coding agent status, taskbar and wallpaper customization. No Discord integration. Explicit opt-in for network listeners, clipboard capture and remote controls.
 - Benchmark WPF idle/expanded/game workloads before considering DirectComposition or Skia migration; record CPU, working set, frame timing and gaming impact. No unmeasured performance claims.
 - Gate beta publication on successful compilation, smoke tests and manual regression checks. Keep signed stable channel unchanged.
+
+## Expanded modular development backlog
+- Reliability: opt-in external watchdog with bounded restart, safe launch, module isolation, local crash history, rollback tests, configurable resource thresholds.
+- Gaming: optional PresentMon-based frame-time monitoring, launcher, per-game profiles, temperature alerts, fullscreen detection.
+- Intelligence: local hardware assessment, optional sourced online troubleshooting, driver version checks and game settings recommendations; no automatic driver changes.
+- Automation: gaming, battery, music, night, idle and safe profiles with manual overrides.
+- Customization: theme studio, widget manager, animation and island controls, profiles, extension permissions, import/export.
+- Privacy: local diagnostics, consent for network access, reset and retention controls; no automatic telemetry.
+- Acceptance: Windows build and smoke test, manual feature regression, low-end and gaming benchmarks before release. No claims of implemented functionality until tested.
