@@ -102,13 +102,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.27 official Spotify Connect volume'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.28 automatic desktop Spotify discovery'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.27'
+      BETA_VERSION: '6.1.8.28'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -144,5 +144,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Adds opt-in official Spotify Connect volume for eligible Spotify Premium beta testers. Eclipse public Client ID is preconfigured; sign in through Spotify with PKCE and approve playback permissions, no client secret. Local DPAPI-protected refresh token, matching active supported desktop device only, throttled requests and quota backoff. Direct route never silently changes Windows app volume when unavailable; Spicetify and optional Windows fallback remain available when disconnected. Existing native media, gaming, CPU helper, automatic setup and signed permanent updater preserved. Spotify Personal tier requires authorized testers and public distribution requires business approval. Live Spotify account/device testing needed; CI tests PKCE and device selection using simulated responses. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Automatically detects Spotify desktop processes and audio sessions; offers a compact one-click Connect Spotify action beside the volume slider when the native desktop app is detected and there is no direct or Spicetify connection. Public app registration and computer name prefilled; Spotify consent still required once. Preserves official Premium Connect volume, encrypted local authorization, automatic token refresh, device validation, quotas and no silent Windows mixer fallback during a direct connection. Spicetify and optional Windows app-volume fallback remain available. Spotify Personal tier authorized users only; live Spotify device validation required. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }

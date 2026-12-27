@@ -328,6 +328,9 @@ internal static class Program {
   StyleSlider(volume);
   var volumeText=new TextBlock { Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Text="Volume" };
   var volumeRow=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center };volumeRow.Children.Add(volume);volumeRow.Children.Add(volumeText);
+  var connectQuick=new Button{Content="Connect Spotify",Visibility=Visibility.Collapsed,Width=124,Height=28,Margin=new Thickness(8,0,0,0),ToolTip="Connect once through Spotify to control the desktop app volume directly."};Round(connectQuick);volumeRow.Children.Add(connectQuick);
+  bool spotifyDesktopDetected=false;DateTime nextSpotifyDetect=DateTime.MinValue;
+
   using var spotifyConnect=new SpotifyConnectVolume();
   var spotifyAudio=new SpotifyAudioEngine();
   bool allowWindowsSpotify=true;
@@ -499,11 +502,13 @@ internal static class Program {
   mixerOption.Click+=(_,_)=>{allowWindowsSpotify=mixerOption.IsChecked==true;prefs["spotifyWindowsFallback"]=allowWindowsSpotify;queuedVolume=null;SavePrefs();UpdateVolumeUI();};
   spotifySection.Children.Add(mixerOption);compatibility.Children.Add(spotifySection);
   bool spotifySetupBusy=false;
-  connectSpotify.Click+=async (_,_)=>{
-   if(spotifySetupBusy)return;spotifySetupBusy=true;queuedVolume=null;directRequest=null;allowWindowsSpotify=false;mixerOption.IsChecked=false;prefs["spotifyWindowsFallback"]=false;SavePrefs();connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;spotifyStatus.Text="Opening Spotify permission request…";
-   try{await spotifyConnect.ConnectAsync(idField.Text,deviceField.Text);if(spotifyConnect.Configured)await spotifyConnect.PollAsync();}
-   finally{spotifySetupBusy=false;connectSpotify.IsEnabled=true;disconnectSpotify.IsEnabled=spotifyConnect.Configured;spotifyStatus.Text=spotifyConnect.Status;UpdateVolumeUI();}
-  };
+  async System.Threading.Tasks.Task ConnectSpotifyQuickOrSettings(bool quick){
+   if(spotifySetupBusy)return;spotifySetupBusy=true;queuedVolume=null;directRequest=null;allowWindowsSpotify=false;mixerOption.IsChecked=false;prefs["spotifyWindowsFallback"]=false;SavePrefs();connectQuick.IsEnabled=connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;spotifyStatus.Text="Opening Spotify permission request…";connectQuick.Content="Connecting…";
+   try{await spotifyConnect.ConnectAsync(quick?SpotifyConnectVolume.DefaultClientId:idField.Text,quick?Environment.MachineName:deviceField.Text);if(spotifyConnect.Configured)await spotifyConnect.PollAsync();}
+   finally{spotifySetupBusy=false;connectQuick.Content=spotifyConnect.Configured?"Connected":"Connect Spotify";connectQuick.IsEnabled=connectSpotify.IsEnabled=true;disconnectSpotify.IsEnabled=spotifyConnect.Configured;spotifyStatus.Text=spotifyConnect.Status;UpdateVolumeUI();}
+  }
+  connectSpotify.Click+=async (_,_)=>await ConnectSpotifyQuickOrSettings(false);
+  connectQuick.Click+=async (_,_)=>await ConnectSpotifyQuickOrSettings(true);
   disconnectSpotify.Click+=async (_,_)=>{
    if(spotifySetupBusy)return;spotifySetupBusy=true;connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;queuedVolume=null;directRequest=null;
    try{await spotifyConnect.DisconnectAsync();}finally{spotifySetupBusy=false;connectSpotify.IsEnabled=true;disconnectSpotify.IsEnabled=spotifyConnect.Configured;spotifyStatus.Text=spotifyConnect.Status;UpdateVolumeUI();}
@@ -511,8 +516,15 @@ internal static class Program {
   var spotifyConnectTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
   spotifyConnectTimer.Tick+=async (_,_)=>{
    if(spotifySetupBusy){spotifyStatus.Text=spotifyConnect.Status;return;}
-   if(spotifyConnect.Configured&&window.IsVisible&&(volumeRow.IsVisible||compatibility.IsVisible)&&!directBusy)await spotifyConnect.PollAsync();
-   if(compatibility.IsVisible)spotifyStatus.Text=spotifyConnect.Status;
+   if(window.IsVisible&&volumeRow.IsVisible&&DateTime.UtcNow>=nextSpotifyDetect){
+    nextSpotifyDetect=DateTime.UtcNow.AddSeconds(8);
+    spotifyDesktopDetected=await System.Threading.Tasks.Task.Run(SpotifyAudioEngine.DesktopRunning);
+   }
+   bool directConnected=spotifyConnect.Configured;
+   bool bridgeConnected=bridge.Read(out double ignoredBridge);
+   connectQuick.Visibility=!directConnected&&!bridgeConnected&&(spotifyDesktopDetected||audioSnapshot.Count>0)&&SpotifyConnectVolume.ValidClientId(SpotifyConnectVolume.DefaultClientId)?Visibility.Visible:Visibility.Collapsed;
+   if(directConnected&&window.IsVisible&&(volumeRow.IsVisible||compatibility.IsVisible)&&!directBusy)await spotifyConnect.PollAsync();
+   if(compatibility.IsVisible)spotifyStatus.Text=spotifyConnect.Status+(spotifyDesktopDetected?" · Spotify desktop detected.":"");
    if(volumeRow.IsVisible)UpdateVolumeUI();
   };
   spotifyConnectTimer.Start();window.Closed+=(_,_)=>spotifyConnectTimer.Stop();

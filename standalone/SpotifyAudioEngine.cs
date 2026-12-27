@@ -43,6 +43,16 @@ internal sealed class SpotifyAudioEngine
             }
         }
     }
+    internal static bool DesktopRunning()
+    {
+        try
+        {
+            var processes = Process.GetProcessesByName("Spotify");
+            try { return processes.Length > 0; }
+            finally { foreach (var process in processes) process.Dispose(); }
+        }
+        catch { return false; }
+    }
     internal static Route SelectRoute(bool bridgeAvailable, int sessionCount, bool directConfigured = false, bool directAvailable = false, bool allowWindows = true)
         => directConfigured ? (directAvailable ? Route.Direct : Route.None) : bridgeAvailable ? Route.Bridge : allowWindows && sessionCount > 0 ? Route.Windows : Route.None;
     internal static Snapshot Aggregate(IEnumerable<Session> sessions)
