@@ -130,6 +130,7 @@ internal static class Program {
   emblem.Children.Add(new System.Windows.Shapes.Ellipse{Fill=new SolidColorBrush(Color.FromRgb(128,106,231))});
   emblem.Children.Add(new System.Windows.Shapes.Ellipse{Fill=new SolidColorBrush(Color.FromRgb(30,26,45)),Width=43,Height=43,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top});body.Children.Add(emblem);
   body.Children.Add(new TextBlock{Text="Unlock your Eclipse",FontSize=28,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextAlignment=TextAlignment.Center});
+  body.Children.Add(new TextBlock{Text="Created & Developed by Lolo",FontSize=12,Foreground=Brushes.Silver,TextAlignment=TextAlignment.Center,Margin=new Thickness(0,3,0,0)});
   body.Children.Add(new TextBlock{Text="Activate once with your personal license.\nYour access is securely linked to this PC.",TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center,Foreground=Brushes.Silver,Margin=new Thickness(0,8,0,22)});
   body.Children.Add(new TextBlock{Text="USERNAME (optional until server upgrade)",FontSize=11,Foreground=Brushes.Silver,Margin=new Thickness(0,0,0,7)});
   var usernameInput=new TextBox{MaxLength=32,Height=34,Foreground=Brushes.White,Background=new SolidColorBrush(Color.FromRgb(25,25,36)),Padding=new Thickness(8,5,8,0)};body.Children.Add(usernameInput);
@@ -310,6 +311,7 @@ internal static class Program {
   var settingsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(18,4,18,10)};
   var settingsLabel=new TextBlock{Text="Eclipse Island",Foreground=Brushes.White,FontSize=18,Margin=new Thickness(0,0,0,12)};
   settingsPage.Children.Add(settingsLabel);
+  settingsPage.Children.Add(new TextBlock{Text="Created & Developed by Lolo",Foreground=Brushes.Silver,FontSize=12,Margin=new Thickness(0,0,0,8)});
   var updateStatus=new TextBlock{Text="Standalone beta channel",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
   var updateButton=new Button{Content="Check for updates",Height=30,Margin=new Thickness(0,0,0,6)};Round(updateButton);updateButton.Width=190;
   var installButton=new Button{Content="Install and restart",Height=30,Visibility=Visibility.Collapsed};Round(installButton);installButton.Width=190;
