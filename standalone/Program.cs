@@ -334,6 +334,12 @@ internal static class Program {
   int profile=1;bool scanned=false;ulong memoryBytes=0;
   var specs=new TextBlock{Foreground=Brushes.Silver,Text="Scanning local hardware…",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
   hardware.Children.Add(specs);
+  var inventoryText=new TextBlock{Text="Scan to identify installed components. Unsupported readings remain unavailable.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
+  var inventoryButton=new Button{Content="Scan My PC",Width=180,Margin=new Thickness(0,4,0,4)};Round(inventoryButton);
+  var inventoryPanel=new StackPanel();inventoryPanel.Children.Add(new TextBlock{Text="MY PC / HARDWARE INVENTORY",Foreground=Brushes.White,FontSize=15});inventoryPanel.Children.Add(inventoryButton);inventoryPanel.Children.Add(inventoryText);
+  hardware.Children.Add(new Border{CornerRadius=new CornerRadius(12),Background=new SolidColorBrush(Color.FromRgb(30,30,38)),Padding=new Thickness(12),Margin=new Thickness(0,8,0,8),Child=inventoryPanel});
+  inventoryButton.Click+=async (_,_)=>{inventoryButton.IsEnabled=false;inventoryText.Text="Scanning local hardware…";try{inventoryText.Text=await System.Threading.Tasks.Task.Run(HardwareInventory.Scan);}catch{inventoryText.Text="Hardware inventory unavailable.";}finally{inventoryButton.IsEnabled=true;}};
+
   var mode=new ComboBox{Margin=new Thickness(0,4,0,8)};foreach(var name in new[]{"Automatic","Lightweight","Balanced","Performance"})mode.Items.Add(name);
   mode.SelectedIndex=prefs.TryGetValue("profileLight",out var light)&&light?1:prefs.TryGetValue("profileBalanced",out var balanced)&&balanced?2:prefs.TryGetValue("profileFast",out var fast)&&fast?3:0;
   hardware.Children.Add(mode);
