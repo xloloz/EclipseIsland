@@ -64,8 +64,8 @@ jobs:
           Remove-Item $report -ErrorAction SilentlyContinue
           $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--gaming-layout-test', ('"{0}"' -f $report)) -PassThru
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Gaming layout test timed out' }
+          if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Gaming layout test failed, exit $($p.ExitCode)" }
-          Get-Content $report
       - name: Include optional Spotify bridge setup
         shell: pwsh
         run: Copy-Item standalone/spicetify alpha-output/spicetify -Recurse
@@ -75,7 +75,7 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.23 balanced gaming dashboard and saved temperature toggle'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.23 verify gaming layout and saved preference'
     needs: test
     runs-on: windows-latest
     permissions:

@@ -166,7 +166,7 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
-  if(args.Length==2&&args[0]=="--gaming-layout-test"){System.IO.File.WriteAllText(args[1],GamingDashboard.SelfTest());return;}
+  if(args.Length==2&&args[0]=="--gaming-layout-test"){try{System.IO.File.WriteAllText(args[1],GamingDashboard.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--frame-capture-test"){System.IO.File.WriteAllText(args[1],NativeFrameCapture.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--component-sensor-test"){System.IO.File.WriteAllText(args[1],ComponentSensorEngine.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}

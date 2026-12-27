@@ -8,9 +8,9 @@ using System.Windows.Media;
 // One wide, bounded surface: every metric gets the same area, even when a status wraps.
 internal sealed class GamingDashboard : StackPanel
 {
-    internal const double ExpandedWidth = 700, ExpandedHeight = 310;
+    internal const double ExpandedWidth = 700, ExpandedHeight = 330;
     internal const string TemperaturePreference = "gamingLiveTemperature";
-    private readonly UniformGrid cards = new() { Rows = 2, Columns = 5, Height = 164 };
+    private readonly UniformGrid cards = new() { Rows = 2, Columns = 5, Height = 176 };
     private readonly Dictionary<string, TextBlock> readings = new();
     private readonly TextBlock footer;
     internal TextBlock Game { get; }
@@ -131,17 +131,17 @@ internal sealed class GamingDashboard : StackPanel
         var footerBounds = dashboard.Temperature.TransformToAncestor(frame).TransformBounds(new Rect(new Point(), dashboard.Temperature.RenderSize));
         if (dashboardBounds.Bottom > ExpandedHeight - 1 || footerBounds.Bottom > ExpandedHeight - 1 ||
             footerBounds.Right > ExpandedWidth - 1 || dashboard.cards.Children.Count != 10)
-            throw new InvalidOperationException("Gaming panel did not fit inside the expanded island.");
+            throw new InvalidOperationException($"Gaming panel did not fit: page {dashboardBounds}, footer {footerBounds}, frame {frame.RenderSize}.");
         double width = 0, height = 0;
         foreach (Border card in dashboard.cards.Children)
         {
             if (width == 0) { width = card.ActualWidth; height = card.ActualHeight; }
             if (width < 100 || height < 65 || Math.Abs(card.ActualWidth - width) > 1 || Math.Abs(card.ActualHeight - height) > 1)
-                throw new InvalidOperationException("Gaming tiles are not equally sized.");
+                throw new InvalidOperationException($"Gaming tiles are not equally sized: {card.ActualWidth}x{card.ActualHeight}, expected {width}x{height}.");
             var body = (StackPanel)card.Child;
             body.Measure(new Size(card.ActualWidth - card.Padding.Left - card.Padding.Right, double.PositiveInfinity));
             if (body.DesiredSize.Height > card.ActualHeight - card.Padding.Top - card.Padding.Bottom + 1)
-                throw new InvalidOperationException("Gaming metric text was clipped: " + ((TextBlock)body.Children[0]).Text);
+                throw new InvalidOperationException($"Gaming metric text was clipped: {((TextBlock)body.Children[0]).Text}; wanted {body.DesiredSize.Height}, actual {card.ActualHeight - card.Padding.Top - card.Padding.Bottom}.");
         }
         string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "eclipse-layout-" + Guid.NewGuid().ToString("N") + ".json");
         try
