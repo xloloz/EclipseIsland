@@ -185,9 +185,9 @@ internal static class Program {
  <Style TargetType="{x:Type ScrollBar}">
   <Setter Property="Width" Value="10"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ScrollBar}">
-   <Border Background="#16161B" CornerRadius="4"><Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}" IsDirectionReversed="True">
+   <Border Background="Transparent" CornerRadius="3"><Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}" IsDirectionReversed="True">
     <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton>
-    <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="{x:Type Thumb}"><Border Background="#62626C" CornerRadius="4" Margin="1"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+    <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="{x:Type Thumb}"><Border Background="#55596A" CornerRadius="3" Margin="1"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
     <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton>
    </Track></Border>
   </ControlTemplate></Setter.Value></Setter>
@@ -404,15 +404,15 @@ internal static class Program {
    targetLevel=audioSnapshot.Peak;bool linked=bridge.Read(out double spotifyVolume);if(linked&&bridge.HasPlayback){var t=bridge.NowPlaying;progress.IsEnabled=t.Duration>0;progress.ToolTip="Seek using Spotify internal controls.";if(pendingSeek>=0&&(Math.Abs(t.Position-pendingSeek)<1500||DateTime.UtcNow>=seekUntil)){pendingSeek=-1;seekUntil=DateTime.MinValue;}string displayTitle=string.IsNullOrWhiteSpace(nativeTitle)?t.Title:nativeTitle;string displayArtist=string.IsNullOrWhiteSpace(nativeArtist)?t.Artist:nativeArtist;if(song.Text!=displayTitle)compactTitle.Text=song.Text=displayTitle;if(artist.Text!=displayArtist)artist.Text=displayArtist;if(playButton!=null&&displayedPlaying!=t.Playing){displayedPlaying=t.Playing;playButton.Content=MediaIcon(0xB3,t.Playing);}if(progress.IsVisible&&!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(time.IsVisible&&!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(nativeArt==null&&t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;void Tint(){try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(bitmap,new ScaleTransform(1.0/bitmap.PixelWidth,1.0/bitmap.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}if(bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();}catch{}}}if(!bridge.HasPlayback)RenderNativeMedia();UpdateVolumeUI();}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
   audioTimer.Start();
   var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=32,Visibility=Visibility.Collapsed};
-  var settingsSurface=new SolidColorBrush(Color.FromRgb(17,19,27));
-  var settingsCard=new SolidColorBrush(Color.FromRgb(28,31,43));
-  var settingsEdge=new SolidColorBrush(Color.FromRgb(43,47,63));
-  var settingsAccent=new SolidColorBrush(Color.FromRgb(181,169,255));
+  var settingsSurface=new SolidColorBrush(Color.FromRgb(15,17,23));
+  var settingsCard=new SolidColorBrush(Color.FromRgb(26,29,38));
+  var settingsEdge=new SolidColorBrush(Color.FromRgb(42,45,57));
+  var settingsAccent=new SolidColorBrush(Color.FromRgb(182,170,255));
   double settingsWidth=Math.Min(860,Math.Max(620,SystemParameters.WorkArea.Width-24));
   double settingsHeight=Math.Min(590,Math.Max(420,SystemParameters.WorkArea.Height-32));
-  double settingsViewport=settingsHeight-147;
-  var settingsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(16,4,16,10)};
-  var settingsLabel=new TextBlock{Text="Settings",Foreground=Brushes.White,FontSize=23,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)};
+  double settingsViewport=settingsHeight-153;
+  var settingsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(18,4,18,10)};
+  var settingsLabel=new TextBlock{Text="Eclipse settings",Foreground=Brushes.White,FontSize=23,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)};
   settingsPage.Children.Add(settingsLabel);
   settingsPage.Children.Add(new TextBlock{Text="Created & Developed by Lolo",Foreground=Brushes.Silver,FontSize=12,Margin=new Thickness(0,0,0,8)});
   var updateStatus=new TextBlock{Text="Standalone beta channel",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
@@ -463,7 +463,14 @@ internal static class Program {
   async System.Threading.Tasks.Task ScanHardware(){try{var result=await System.Threading.Tasks.Task.Run(()=>{using var key=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");string cpu=key?.GetValue("ProcessorNameString")?.ToString()?.Trim()??"Unknown CPU";ulong ram=new Microsoft.VisualBasic.Devices.ComputerInfo().TotalPhysicalMemory;return (cpu,ram);});memoryBytes=result.ram;scanned=true;specs.Text=result.cpu+"\n"+Environment.ProcessorCount+" logical processors · "+(memoryBytes/1073741824.0).ToString("0.#")+" GB RAM\n"+Environment.OSVersion.VersionString+"\nGraphics capability tier: "+(RenderCapability.Tier>>16);ApplyProfile();}catch{specs.Text="Hardware scan unavailable; conservative defaults active.";}}
   var rescan=new Button{Content="Rescan hardware",Margin=new Thickness(0,4,0,4)};Round(rescan);rescan.Width=160;rescan.Click+=async (_,_)=>await ScanHardware();hardware.Children.Add(rescan);
   window.Loaded+=async (_,_)=>await ScanHardware();ApplyProfile();
-  void Option(string key,string label,StackPanel? target=null){var toggle=new Button{MinHeight=46,Margin=new Thickness(0,2,0,2),Background=settingsCard,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(12,8,12,8)};var toggleTemplate=new ControlTemplate(typeof(Button));var toggleBorder=new FrameworkElementFactory(typeof(Border));toggleBorder.SetValue(Border.BackgroundProperty,settingsCard);toggleBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(9));toggleBorder.SetValue(Border.PaddingProperty,new Thickness(12,8,12,8));var togglePresenter=new FrameworkElementFactory(typeof(ContentPresenter));togglePresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Stretch);togglePresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);toggleBorder.AppendChild(togglePresenter);toggleTemplate.VisualTree=toggleBorder;toggle.Template=toggleTemplate;var row=new DockPanel();var track=new Border{Width=36,Height=20,CornerRadius=new CornerRadius(10),VerticalAlignment=VerticalAlignment.Center};var thumb=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=Brushes.White,Margin=new Thickness(3)};track.Child=thumb;DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);row.Children.Add(new TextBlock{Text=label,Foreground=Brushes.White,FontSize=13,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,12,0),VerticalAlignment=VerticalAlignment.Center});toggle.Content=row;void Refresh(){bool on=Enabled(key);track.Background=new SolidColorBrush(on?Color.FromRgb(104,89,213):Color.FromRgb(65,68,83));thumb.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}toggle.Click+=(_,_)=>{prefs[key]=!Enabled(key);SavePrefs();Refresh();refreshBudget?.Invoke();};Refresh();(target??options).Children.Add(toggle);}
+  var preferenceSwitches=new System.Collections.Generic.Dictionary<string,System.Collections.Generic.List<CheckBox>>();
+  void Option(string key,string label,StackPanel? target=null){
+   var toggle=new CheckBox{Content=label,IsChecked=Enabled(key),Foreground=Brushes.White};
+   if(!preferenceSwitches.TryGetValue(key,out var mirrors)){mirrors=new System.Collections.Generic.List<CheckBox>();preferenceSwitches.Add(key,mirrors);}
+   mirrors.Add(toggle);
+   toggle.Click+=(_,_)=>{prefs[key]=toggle.IsChecked==true;SavePrefs();foreach(var mirror in mirrors)mirror.IsChecked=Enabled(key);refreshBudget?.Invoke();};
+   (target??options).Children.Add(toggle);
+  }
   Option("smartPerformance","Adaptive resource management",hardware);
   Option("batterySaver","Reduce activity on battery",hardware);
   var readinessSummary=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,5),Text="Automatic setup checks pending…"};
@@ -746,8 +753,8 @@ internal static class Program {
   var endpointInput=new TextBox{Margin=new Thickness(0,4,0,4),Text=System.IO.File.Exists(endpointPath)?System.IO.File.ReadAllText(endpointPath).Trim():""};recovery.Children.Add(new TextBlock{Text="Reporting receiver (automatically configured for new installs)",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});recovery.Children.Add(endpointInput);
   var saveEndpoint=new Button{Content="Save reporting endpoint",Width=220};Round(saveEndpoint);recovery.Children.Add(saveEndpoint);
   var credentialPath=endpointPath+".credentials";
-  var clientIdInput=new TextBox{Margin=new Thickness(0,4,0,4)};
-  var clientSecretInput=new PasswordBox{Margin=new Thickness(0,4,0,4)};
+  var clientIdInput=new TextBox{Margin=new Thickness(0,4,0,4),ToolTip="Private tester service Client ID"};
+  var clientSecretInput=new PasswordBox{Margin=new Thickness(0,4,0,4),ToolTip="Private tester service Client Secret"};
   recovery.Children.Add(new TextBlock{Text="Cloudflare service token (individual tester)",Foreground=Brushes.Silver});recovery.Children.Add(clientIdInput);recovery.Children.Add(clientSecretInput);
   string CredentialScope()=>System.IO.File.ReadAllText(endpointPath).Trim();
   byte[] CredentialEntropy()=>System.Text.Encoding.UTF8.GetBytes(CredentialScope());
@@ -801,7 +808,7 @@ internal static class Program {
   if(!Array.Exists(args,a=>a=="--smoke-test"))reportTimer.Start();window.Closed+=(_,_)=>reportTimer.Stop();
   var reportButton=new Button{Content="Prepare diagnostic report",Width=220,Margin=new Thickness(0,4,0,4)};Round(reportButton);recovery.Children.Add(reportButton);
   reportButton.Click+=(_,_)=>{try{var history=System.IO.File.Exists(crashPath)?System.IO.File.ReadAllText(crashPath):"No recorded UI crashes.";if(history.Length>12000)history=history.Substring(history.Length-12000);var report="Eclipse diagnostic report\nVersion: "+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version+"\nWindows: "+Environment.OSVersion.Version+"\nLogical processors: "+Environment.ProcessorCount+"\nCrash history (UTC):\n"+history;var preview=new Window{Title="Review diagnostic report",Width=600,Height=420,Owner=window,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=new SolidColorBrush(Color.FromRgb(24,24,30))};var layout=new DockPanel{Margin=new Thickness(12)};var copy=new Button{Content="Copy report",Height=32,Margin=new Thickness(0,8,0,0)};DockPanel.SetDock(copy,Dock.Bottom);layout.Children.Add(copy);var body=new TextBox{Text=report,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=new SolidColorBrush(Color.FromRgb(35,35,42)),Foreground=Brushes.White};layout.Children.Add(body);copy.Click+=(_,_)=>{try{System.Windows.Clipboard.SetText(report);copy.Content="Copied — share privately with developer";}catch{copy.Content="Clipboard unavailable";}};preview.Content=layout;preview.ShowDialog();}catch{recoveryStatus.Text="Could not prepare diagnostic report.";}};
-  var clearHistory=new Button{Content="Clear crash history",Width=180,Margin=new Thickness(0,4,0,4)};Round(clearHistory);recovery.Children.Add(clearHistory);clearHistory.Click+=(_,_)=>{try{System.IO.File.Delete(crashPath);recoveryStatus.Text="Local crash history cleared.";}catch{recoveryStatus.Text="Could not clear crash history.";}};
+  var clearHistory=new Button{Content="Clear crash history",Width=180,Margin=new Thickness(0,4,0,4)};Round(clearHistory);recovery.Children.Add(clearHistory);clearHistory.Click+=(_,_)=>{if(System.Windows.MessageBox.Show("Clear the local Eclipse crash history? This does not reset your settings.","Clear crash history",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;try{System.IO.File.Delete(crashPath);recoveryStatus.Text="Local crash history cleared.";}catch{recoveryStatus.Text="Could not clear crash history.";}};
   bool recoveryRequested=false;
   app.DispatcherUnhandledException+=(_,e)=>{RecordCrash(e.Exception);if(recoveryRequested||!prefs.TryGetValue("crashRecovery",out bool enabled)||!enabled||Array.Exists(args,a=>a=="--smoke-test"||a=="--recovered"||a=="--update-health"))return;try{var marker=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"last-recovery.txt");if(System.IO.File.Exists(marker)&&DateTime.UtcNow-System.IO.File.GetLastWriteTimeUtc(marker)<TimeSpan.FromMinutes(10))return;System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(marker)!);System.IO.File.WriteAllText(marker,DateTime.UtcNow.ToString("O"));var exe=Environment.ProcessPath;if(exe==null)return;var launch=new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false};launch.ArgumentList.Add("--recovered");launch.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(launch);recoveryRequested=true;e.Handled=true;app.Shutdown(1);}catch{}};
   var security=new StackPanel();
@@ -874,15 +881,24 @@ internal static class Program {
   weatherButton.Click+=async (_,_)=>await RefreshWeather();
   locationPage.Children.Add(new TextBlock{Text="Weather lookup shares the selected city and its approximate coordinates with Open-Meteo.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
   var darkScrollStyle=(Style)app.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)];
-  void ApplyDarkScroll(DependencyObject parent){for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is System.Windows.Controls.Primitives.ScrollBar bar&&bar.Orientation==Orientation.Vertical){bar.Style=darkScrollStyle;foreach(var setter in darkScrollStyle.Setters)if(setter is Setter s&&s.Property==Control.TemplateProperty&&s.Value is ControlTemplate template)bar.Template=template;bar.Width=7;}ApplyDarkScroll(child);}}
+  void ApplyDarkScroll(DependencyObject parent){for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is System.Windows.Controls.Primitives.ScrollBar bar&&bar.Orientation==Orientation.Vertical){bar.Style=darkScrollStyle;foreach(var setter in darkScrollStyle.Setters)if(setter is Setter s&&s.Property==Control.TemplateProperty&&s.Value is ControlTemplate template)bar.Template=template;bar.Width=6;}ApplyDarkScroll(child);}}
+  var settingsScrollTemplate=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
+<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type ScrollViewer}">
+ <Grid Background="{TemplateBinding Background}">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" CanContentScroll="{TemplateBinding CanContentScroll}"/>
+  <ScrollBar x:Name="PART_VerticalScrollBar" Grid.Column="1" Width="6" Margin="0,4,2,4" Orientation="Vertical" Minimum="0" Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}" Value="{Binding VerticalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}" Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"/>
+ </Grid>
+</ControlTemplate>
+""");
   var settingsBody=new Grid{Background=settingsSurface,Margin=new Thickness(0,2,0,0)};settingsBody.Loaded+=(_,_)=>ApplyDarkScroll(settingsBody);
-settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(174)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-  var categories=new StackPanel{Margin=new Thickness(2,6,8,6)};
+settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+  var categories=new StackPanel{Margin=new Thickness(0,4,8,4)};
   var pages=new (string name,StackPanel panel)[]{("General",generalSection),("Appearance",appearance),("Performance",hardware),("Intelligence",intelligence),("Modules",modules),("Automation",automation),("Permissions",compatibility),("Security",security),("Location",locationPage),("Updates",updateSection),("Recovery",recovery)};
   var pageHost=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch};
   var settingsButtonTemplate=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
 <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type Button}">
- <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="#464B63" BorderThickness="1" CornerRadius="8" Padding="10,5">
+ <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="#343746" BorderThickness="1" CornerRadius="9" Padding="10,5">
   <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
  </Border>
  <ControlTemplate.Triggers>
@@ -894,14 +910,57 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(174
 </ControlTemplate>
 """);
   void StyleSettingsButton(Button b,bool primary=false){
-   b.Template=settingsButtonTemplate;b.Background=primary?new SolidColorBrush(Color.FromRgb(93,79,166)):settingsCard;b.Foreground=Brushes.White;
-   b.FontSize=13;b.MinHeight=34;b.MinWidth=0;
+   b.Template=settingsButtonTemplate;b.Background=primary?new SolidColorBrush(Color.FromRgb(92,76,181)):new SolidColorBrush(Color.FromRgb(35,38,49));b.Foreground=Brushes.White;
+   b.FontSize=13;b.MinHeight=34;b.MinWidth=0;b.Cursor=System.Windows.Input.Cursors.Hand;
   }
-  // Keep all original pages and handlers; make text wrap and controls readable in the shared panel.
+  var settingsSwitchTemplate=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
+<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type CheckBox}">
+ <Border x:Name="Row" Background="Transparent" CornerRadius="8" Padding="2,5">
+  <Grid>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <ContentPresenter Margin="0,0,14,0" VerticalAlignment="Center" RecognizesAccessKey="True" HorizontalAlignment="Stretch"/>
+   <Border x:Name="Track" Grid.Column="1" Width="38" Height="22" CornerRadius="11" Background="#494D5C" VerticalAlignment="Center">
+    <Border x:Name="Thumb" Width="16" Height="16" HorizontalAlignment="Left" Margin="3" CornerRadius="8" Background="#ECECF3"/>
+   </Border>
+  </Grid>
+ </Border>
+ <ControlTemplate.Triggers>
+  <Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Background" Value="#8069E5"/><Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/></Trigger>
+  <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#242837"/></Trigger>
+  <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="Background" Value="#34304E"/></Trigger>
+  <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Row" Property="Opacity" Value="0.45"/></Trigger>
+ </ControlTemplate.Triggers>
+</ControlTemplate>
+""");
+  var settingsExpanderTemplate=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
+<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type Expander}">
+ <StackPanel>
+  <ToggleButton x:Name="HeaderSite" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" Content="{TemplateBinding Header}" Foreground="{TemplateBinding Foreground}" HorizontalContentAlignment="Stretch" MinHeight="34">
+   <ToggleButton.Template><ControlTemplate TargetType="{x:Type ToggleButton}">
+    <Border x:Name="HeaderSurface" Background="#232632" CornerRadius="8" Padding="10,8">
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch"/>
+      <TextBlock x:Name="Arrow" Text="›" Grid.Column="1" FontSize="19" Foreground="#B6AAFF" VerticalAlignment="Center" Margin="10,0,0,0"/>
+     </Grid>
+    </Border>
+    <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Text" Value="⌄"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="HeaderSurface" Property="Background" Value="#34304E"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="HeaderSurface" Property="Background" Value="#34304E"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></ToggleButton.Template>
+  </ToggleButton>
+  <ContentPresenter x:Name="ExpandSite" ContentSource="Content" Visibility="Collapsed" Margin="0,8,0,0"/>
+ </StackPanel>
+ <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="ExpandSite" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers>
+</ControlTemplate>
+""");
+  // The original control instances retain their values, event handlers and permissions.
+
   void PolishSettings(DependencyObject parent){
    if(parent is TextBlock t){t.TextWrapping=TextWrapping.Wrap;if(t.FontSize<12)t.FontSize=12;}
-   if(parent is CheckBox c&&c.Content is string label){c.Content=new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap,Foreground=Brushes.White};c.Margin=new Thickness(0,7,0,7);}
-   if(parent is Button b&&b.Content is string){b.HorizontalAlignment=HorizontalAlignment.Left;b.MaxWidth=320;StyleSettingsButton(b,b==connectSpotify||b==checkAccess);}
+   if(parent is CheckBox c){
+    if(c.Content is string label){System.Windows.Automation.AutomationProperties.SetName(c,label);c.Content=new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap,Foreground=Brushes.White,FontSize=13};}
+    c.Template=settingsSwitchTemplate;c.HorizontalAlignment=HorizontalAlignment.Stretch;c.HorizontalContentAlignment=HorizontalAlignment.Stretch;c.MinHeight=38;c.Margin=new Thickness(0,1,0,1);c.Cursor=System.Windows.Input.Cursors.Hand;
+   }
+   if(parent is Expander ex){ex.Template=settingsExpanderTemplate;ex.Foreground=settingsAccent;ex.Margin=new Thickness(0,6,0,2);}
+   if(parent is Button b&&b.Content is string){b.HorizontalAlignment=HorizontalAlignment.Left;b.MaxWidth=320;StyleSettingsButton(b,b==connectSpotify||b==checkAccess||b==exportSettings||b==updateButton||b==analyze);}
    if(parent is TextBox tb){tb.Foreground=Brushes.White;tb.Background=settingsCard;tb.BorderBrush=settingsEdge;tb.Padding=new Thickness(8,5,8,5);tb.MinHeight=32;tb.FontSize=13;}
    if(parent is PasswordBox pb){pb.Foreground=Brushes.White;pb.Background=settingsCard;pb.BorderBrush=settingsEdge;pb.Padding=new Thickness(8,5,8,5);pb.MinHeight=32;}
    if(parent is Panel pnl)foreach(UIElement item in pnl.Children)PolishSettings(item);
@@ -911,26 +970,42 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(174
   var navButtons=new System.Collections.Generic.List<Button>();
   var sectionTitle=new TextBlock{Foreground=Brushes.White,FontSize=22,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,12)};
   Action? detailScrollReset=null;
-  void ShowSection(int index){pageHost.Content=null;foreach(var entry in pages)entry.panel.Visibility=Visibility.Visible;pageHost.Content=pages[index].panel;PolishSettings(pages[index].panel);detailScrollReset?.Invoke();sectionTitle.Text=pages[index].name;window.Dispatcher.BeginInvoke(new Action(()=>ApplyDarkScroll(settingsBody)),System.Windows.Threading.DispatcherPriority.Loaded);for(int j=0;j<navButtons.Count;j++){navButtons[j].Foreground=j==index?new SolidColorBrush(Color.FromRgb(175,160,255)):Brushes.White;navButtons[j].FontWeight=j==index?FontWeights.SemiBold:FontWeights.Normal;navButtons[j].Background=j==index?new SolidColorBrush(Color.FromRgb(49,44,82)):Brushes.Transparent;}if(pages[index].name=="Permissions")_ = CheckAccess();}
-  for(int i=0;i<pages.Length;i++){int index=i;var b=new Button{Content=pages[i].name,Margin=new Thickness(0,2,0,2),Width=158,Height=34};Round(b);b.Width=double.NaN;b.MinWidth=0;b.HorizontalAlignment=HorizontalAlignment.Stretch;b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Padding=new Thickness(10,0,4,0);b.FontSize=13;var navTemplate=new ControlTemplate(typeof(Button));var navBorder=new FrameworkElementFactory(typeof(Border));navBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(8));navBorder.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});var navPresenter=new FrameworkElementFactory(typeof(ContentPresenter));navPresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);navPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);navPresenter.SetValue(FrameworkElement.MarginProperty,new Thickness(10,0,4,0));navBorder.AppendChild(navPresenter);navTemplate.VisualTree=navBorder;b.Template=navTemplate;b.Background=Brushes.Transparent;b.Click+=(_,_)=>ShowSection(index);navButtons.Add(b);categories.Children.Add(b);}
-  var detail=new StackPanel{Margin=new Thickness(16,12,12,12)};detail.Children.Add(sectionTitle);detail.Children.Add(pageHost);
-  settingsBody.Children.Add(new ScrollViewer{Content=categories,Height=settingsViewport,Background=new SolidColorBrush(Color.FromRgb(22,25,35)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
-  var detailScroll=new ScrollViewer{Content=detail,Height=settingsViewport,Background=new SolidColorBrush(Color.FromRgb(23,26,36)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Margin=new Thickness(8,0,0,0)};
+  void ShowSection(int index){pageHost.Content=null;foreach(var entry in pages)entry.panel.Visibility=Visibility.Visible;pageHost.Content=pages[index].panel;PolishSettings(pages[index].panel);detailScrollReset?.Invoke();sectionTitle.Text=pages[index].name;window.Dispatcher.BeginInvoke(new Action(()=>ApplyDarkScroll(settingsBody)),System.Windows.Threading.DispatcherPriority.Loaded);for(int j=0;j<navButtons.Count;j++){navButtons[j].Foreground=j==index?new SolidColorBrush(Color.FromRgb(175,160,255)):Brushes.White;navButtons[j].FontWeight=j==index?FontWeights.SemiBold:FontWeights.Normal;navButtons[j].Background=j==index?new SolidColorBrush(Color.FromRgb(45,39,68)):Brushes.Transparent;navButtons[j].BorderBrush=j==index?settingsAccent:Brushes.Transparent;}if(pages[index].name=="Permissions")_ = CheckAccess();}
+  var navTemplate=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
+<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type Button}">
+ <Border x:Name="Nav" Background="{TemplateBinding Background}" CornerRadius="8" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="10,0,8,0"><ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/></Border>
+ <ControlTemplate.Triggers>
+  <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Nav" Property="Background" Value="#302D46"/></Trigger>
+  <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Nav" Property="Background" Value="#34304E"/></Trigger>
+ </ControlTemplate.Triggers>
+</ControlTemplate>
+""");
+  string[] navGlyphs={"","","","","","","","","","",""};
+  for(int i=0;i<pages.Length;i++){
+   int index=i;var item=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+   item.Children.Add(new TextBlock{Text=navGlyphs[i],FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=15,Width=25,VerticalAlignment=VerticalAlignment.Center});
+   item.Children.Add(new TextBlock{Text=pages[i].name,FontSize=13,VerticalAlignment=VerticalAlignment.Center});
+   var b=new Button{Content=item,Height=36,Margin=new Thickness(0,1,0,1),Template=navTemplate,Background=Brushes.Transparent,BorderBrush=Brushes.Transparent,BorderThickness=new Thickness(3,0,0,0),Foreground=Brushes.White,HorizontalAlignment=HorizontalAlignment.Stretch,Cursor=System.Windows.Input.Cursors.Hand};
+   System.Windows.Automation.AutomationProperties.SetName(b,pages[i].name);b.Click+=(_,_)=>ShowSection(index);navButtons.Add(b);categories.Children.Add(b);
+  }
+  var detail=new StackPanel{Margin=new Thickness(10,4,10,6)};detail.Children.Add(sectionTitle);detail.Children.Add(pageHost);
+  settingsBody.Children.Add(new ScrollViewer{Content=categories,Height=settingsViewport,Template=settingsScrollTemplate,Background=Brushes.Transparent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
+  var detailScroll=new ScrollViewer{Content=detail,Height=settingsViewport,Template=settingsScrollTemplate,Background=Brushes.Transparent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Margin=new Thickness(8,0,0,0)};
   Grid.SetColumn(detailScroll,1);settingsBody.Children.Add(detailScroll);detailScrollReset=()=>detailScroll.ScrollToTop();
   var saveFooter=new WrapPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(4,10,8,5)};
   var saveFeedback=new TextBlock{Text="Preferences save automatically",Foreground=Brushes.Silver,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};
-  var saveSettingsButton=new Button{Content="Save settings",Width=132,Height=30};Round(saveSettingsButton);StyleSettingsButton(saveSettingsButton,true);
+  var saveSettingsButton=new Button{Content="Save now",Width=104,Height=30};Round(saveSettingsButton);StyleSettingsButton(saveSettingsButton);
   saveSettingsButton.Click+=(_,_)=>{bool saved=SavePrefs();saveFeedback.Text=saved?"Settings saved · "+DateTime.Now.ToString("t"):"Save failed — try again";saveFeedback.Foreground=saved?Brushes.LightGreen:Brushes.Orange;};
   saveFooter.Children.Add(saveFeedback);saveFooter.Children.Add(saveSettingsButton);
   settingsBody.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
   settingsBody.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
   Grid.SetRow(saveFooter,1);Grid.SetColumnSpan(saveFooter,2);settingsBody.Children.Add(saveFooter);
-  settingsPage.Children.Add(settingsBody);ShowSection(0);
+  settingsPage.Children.Add(settingsBody);
   Window? controlCenter=null; Action? collapseForCenter=null;
   var centerButton=new Button{Content="Open full Control Center",Width=194,Margin=new Thickness(0,0,0,6)};Round(centerButton);StyleSettingsButton(centerButton);
   var settingsHeader=new DockPanel{Margin=new Thickness(2,0,2,8),LastChildFill=true};
   settingsPage.Children.Remove(settingsLabel);DockPanel.SetDock(centerButton,Dock.Right);settingsHeader.Children.Add(centerButton);settingsHeader.Children.Add(settingsLabel);settingsPage.Children.Insert(0,settingsHeader);
-  centerButton.Click+=(_,_)=>{if(controlCenter!=null){controlCenter.Activate();return;}settingsPage.Children.Remove(settingsBody);var center=new Window{Title="Eclipse Control Center",Width=960,Height=680,MinWidth=650,MinHeight=420,Background=settingsSurface,Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};controlCenter=center;collapseForCenter?.Invoke();settingsBody.ColumnDefinitions[0].Width=new GridLength(170);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;center.Content=settingsBody;center.Closed+=(_,_)=>{center.Content=null;settingsBody.ColumnDefinitions[0].Width=new GridLength(174);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=settingsViewport;settingsPage.Children.Add(settingsBody);controlCenter=null;};center.Show();};
+  centerButton.Click+=(_,_)=>{if(controlCenter!=null){controlCenter.Activate();return;}settingsPage.Children.Remove(settingsBody);var center=new Window{Title="Eclipse Control Center",Width=960,Height=680,MinWidth=650,MinHeight=420,Background=settingsSurface,Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};controlCenter=center;collapseForCenter?.Invoke();settingsBody.ColumnDefinitions[0].Width=new GridLength(170);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;center.Content=settingsBody;center.Closed+=(_,_)=>{center.Content=null;settingsBody.ColumnDefinitions[0].Width=new GridLength(178);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=settingsViewport;settingsPage.Children.Add(settingsBody);controlCenter=null;};center.Show();};
   if(!prefs.ContainsKey("autoWeather"))prefs["autoWeather"]=false;
   var weatherAuto=new CheckBox{Content="Refresh weather automatically",Foreground=Brushes.White,IsChecked=Enabled("autoWeather")};locationPage.Children.Add(weatherAuto);
   var weatherTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};weatherTimer.Tick+=async (_,_)=>{if(Enabled("autoWeather")&&!string.IsNullOrWhiteSpace(cityInput.Text))await RefreshWeather();};
@@ -1218,10 +1293,153 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(174
   tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>window.Show();
   hide.Click+=(_,_)=>window.Hide(); exit.Click+=(_,_)=>app.Shutdown();
   window.Closed+=(_,_)=>{queuedVolume=null;directRequest=null;audioTimer.Stop();seekTimer.Stop();volumeSyncTimer.Stop();app.Shutdown();};
+  // Reorganize the existing controls once, after all pages have been built.
+  // No preferences, credentials, authorization state or handlers are recreated.
+  UIElement[] TakePage(StackPanel page){
+   var items=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Cast<UIElement>(page.Children));page.Children.Clear();return items;
+  }
+  TextBlock CopyText(string text)=>new TextBlock{Text=text,Foreground=new SolidColorBrush(Color.FromRgb(166,171,188)),FontSize=13,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};
+  TextBlock FieldLabel(string text)=>new TextBlock{Text=text,Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,2)};
+  StackPanel Items(params UIElement[] items){var panel=new StackPanel();foreach(var item in items)panel.Children.Add(item);return panel;}
+  WrapPanel Actions(params Button[] buttons){
+   var row=new WrapPanel{Margin=new Thickness(0,2,0,0)};
+   foreach(var button in buttons){button.Margin=new Thickness(0,0,8,6);row.Children.Add(button);}
+   return row;
+  }
+  Border GroupCard(string title,string? description,params UIElement[] items){
+   var panel=new StackPanel();
+   if(!string.IsNullOrWhiteSpace(title))panel.Children.Add(new TextBlock{Text=title,Foreground=Brushes.White,FontSize=16,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)});
+   if(!string.IsNullOrWhiteSpace(description))panel.Children.Add(CopyText(description));
+   foreach(var item in items)panel.Children.Add(item);
+   return SettingsCard(panel);
+  }
+  Expander Advanced(string label,params UIElement[] items)=>new Expander{Header=new TextBlock{Text=label,FontSize=13,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap},IsExpanded=false,Content=Items(items),Foreground=settingsAccent};
+  UIElement[] Unplaced(UIElement[] source)=>System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(source,x=>x is FrameworkElement f&&f.Parent==null));
+  UIElement FindText(UIElement[] source,string prefix)=>System.Linq.Enumerable.First(source,x=>x is TextBlock t&&t.Text.StartsWith(prefix,StringComparison.Ordinal));
+  UIElement FindOption(UIElement[] source,string key)=>System.Linq.Enumerable.First(source,x=>x is CheckBox c&&preferenceSwitches.TryGetValue(key,out var list)&&list.Contains(c));
+  void AddRemaining(StackPanel page,UIElement[] original,string title){var extra=Unplaced(original);if(extra.Length>0)page.Children.Add(GroupCard(title,null,extra));}
+
+  var generalOld=TakePage(generalSection);
+  generalSection.Children.Add(GroupCard("Your Eclipse","Live status and automatic setup.",readinessSummary,gameStatus,actions));
+  generalSection.Children.Add(GroupCard("Startup",null,startupToggle,startupStatus,FindText(generalOld,"Startup delay"),delayPicker));
+  generalSection.Children.Add(GroupCard("Position & behavior",null,dragOption,snapOption,resetPosition));
+  generalSection.Children.Add(GroupCard("Installation",null,Advanced("Permanent installation & old copies",installInfo,Actions(migrateButton,cleanButton))));
+  var remainingGeneral=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(Unplaced(generalOld),x=>x!=crashToggle));
+  if(remainingGeneral.Length>0)generalSection.Children.Add(GroupCard("Additional preferences",null,remainingGeneral));
+
+  var appearanceOld=TakePage(appearance);
+  appearance.Children.Add(GroupCard("Island appearance","Choose how Eclipse looks while music is playing.",FindOption(appearanceOld,"adaptive"),FindOption(appearanceOld,"glass"),FindOption(appearanceOld,"visualizer")));
+  appearance.Children.Add(GroupCard("Advanced graphics",null,Advanced("Experimental rendering",FindOption(appearanceOld,"skiaExperimental"))));
+  AddRemaining(appearance,appearanceOld,"Additional appearance options");
+
+  var modulesOld=TakePage(modules);
+  modules.Children.Add(GroupCard("Active modules","Enable the features you want available in Eclipse.",FindOption(modulesOld,"visualizer"),FindOption(modulesOld,"resourceMonitor"),FindOption(modulesOld,"nativeFps")));
+
+  var automationOld=TakePage(automation);
+  automation.Children.Add(GroupCard("Current activity",null,stabilityStatus));
+  automation.Children.Add(GroupCard("Automatic adjustments","Eclipse reduces background work when the system needs resources.",FindOption(automationOld,"gamingReduction"),FindOption(automationOld,"batterySaver"),FindOption(automationOld,"smartStability")));
+
+  var intelOld=TakePage(intelligence);
+  intelligence.Children.Add(GroupCard("PC analysis","Runs locally. No information is uploaded.",advice,analyze));
+  var helpActions=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(System.Linq.Enumerable.OfType<Button>(intelOld),b=>b!=analyze));
+  intelligence.Children.Add(GroupCard("Support resources",null,Advanced("Official help and drivers",CopyText("These links open official websites in your browser."),Actions(helpActions),FindText(intelOld,"Online AI provider"))));
+
+  var perfOld=TakePage(hardware);
+  var profileControls=Items(mode,FindOption(perfOld,"smartPerformance"),FindOption(perfOld,"batterySaver"));
+  hardware.Children.Add(GroupCard("Performance profile","Automatic adapts to your PC. Choose another profile only when needed.",profileControls));
+  hardware.Children.Add(GroupCard("Live system usage",null,cpuCard,ramCard,performance));
+  hardware.Children.Add(GroupCard("This PC",null,specs,rescan));
+  var inventoryContainer=System.Linq.Enumerable.First(perfOld,x=>x is Border b&&ReferenceEquals(b.Child,inventoryPanel));
+  hardware.Children.Add(GroupCard("Component readings",null,Advanced("My PC hardware inventory & live counters",inventoryContainer)));
+  var framePanel=System.Linq.Enumerable.First(perfOld,x=>x is CaptureTelemetryPanel);
+  hardware.Children.Add(GroupCard("Frame capture",null,framePanel));
+  var gpuContainer=System.Linq.Enumerable.First(perfOld,x=>x is Border b&&ReferenceEquals(b.Child,gpuStatus));
+  hardware.Children.Add(GroupCard("Optional GPU sensors",null,Advanced("NVIDIA monitoring",gpuContainer,FindOption(perfOld,"liveGpu"),gpuCheck,FindText(perfOld,"GPU refresh interval"),gpuRefresh)));
+  hardware.Children.Add(GroupCard("Temperature access",null,Advanced("CPU sensor driver help",temperatureHelp,FindText(perfOld,"Temperature readings use"))));
+  AddRemaining(hardware,perfOld,"Other performance controls");
+
+  var locationOld=TakePage(locationPage);
+  locationPage.Children.Add(GroupCard("Your city",null,locationStatus,cityInput,Actions(saveCity,detectCity),autoCity,FindText(locationOld,"Lookup shares your public IP"),windowsLocation,FindText(locationOld,"Optional: Windows location")));
+  locationPage.Children.Add(GroupCard("Weather",null,weatherStatus,Actions(weatherButton),celsius,weatherAuto,FindText(locationOld,"Weather lookup shares")));
+  AddRemaining(locationPage,locationOld,"Additional location controls");
+
+  var securityOld=TakePage(security);
+  security.Children.Add(GroupCard("Device license",null,deviceStatus,licenseCountdown,Advanced("License and device identity",deviceCheck,identityStatus,FindText(securityOld,"Your saved license"),licenseInput,activateLicense)));
+  var windowsSecurityActions=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(System.Linq.Enumerable.OfType<Button>(securityOld),b=>b!=deviceCheck&&b!=activateLicense));
+  security.Children.Add(GroupCard("Windows Security",null,firewallStatus,Actions(windowsSecurityActions)));
+
+  var updateOld=TakePage(updateSection);
+  updateSection.Children.Add(GroupCard("Installed release",null,FindText(updateOld,"Installed version"),updateStatus,updateProgress,Actions(updateButton,downloadButton,installButton)));
+  updateSection.Children.Add(GroupCard("Automatic updates","Signed updates preserve your permanent installation and preferences.",options));
+  updateSection.Children.Add(CopyText("Created & developed by Lolo"));
+
+  // Recovery: three everyday cards. Sensitive setup and testing are collapsed by default.
+  var recoveryOld=TakePage(recovery);
+  exportSettings.Content="Back up";exportSettings.Width=110;
+  openSettings.Content="Open folder";openSettings.Width=116;
+  crashHistory.Content="View history";crashHistory.Width=112;
+  reportButton.Content="Prepare report";reportButton.Width=132;
+  enrollButton.Content="Activate reporting";enrollButton.Width=165;
+  clearHistory.Content="Clear local history";clearHistory.Width=154;
+  remoteConsent.Content="Send crash diagnostics";
+  safeToggle.Content="Safe mode · disable visual effects";
+  crashToggle.Content="Recover automatically from UI errors";
+  // A saved consent bit is not a claim that credentials or remote delivery work.
+  var reportingState=new TextBlock{Foreground=settingsAccent,FontSize=13,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
+  void RefreshReportingState(){
+   bool configured=System.IO.File.Exists(credentialPath)&&System.IO.File.Exists(endpointPath);
+   reportingState.Text=configured?(Enabled("remoteDiagnostics")?"Reporting enabled · saved connection":"Reporting off · connection saved"):(Enabled("remoteDiagnostics")?"Waiting for a reporting invitation or service token":"Reporting not configured");
+   enrollButton.Visibility=configured?Visibility.Collapsed:Visibility.Visible;
+  }
+  remoteConsent.Click+=(_,_)=>RefreshReportingState();saveCredentials.Click+=(_,_)=>RefreshReportingState();clearCredentials.Click+=(_,_)=>RefreshReportingState();saveEndpoint.Click+=(_,_)=>RefreshReportingState();enrollButton.Click+=(_,_)=>RefreshReportingState();
+  recovery.IsVisibleChanged+=(_,_)=>{if(recovery.IsVisible)RefreshReportingState();};RefreshReportingState();
+  var recoveryFeedbackStyle=new Style(typeof(TextBlock));
+  var emptyFeedback=new DataTrigger{Binding=new System.Windows.Data.Binding("Text"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.Self)},Value=""};
+  emptyFeedback.Setters.Add(new Setter(UIElement.VisibilityProperty,Visibility.Collapsed));recoveryFeedbackStyle.Triggers.Add(emptyFeedback);
+  recoveryStatus.Style=recoveryFeedbackStyle;recoveryStatus.Foreground=settingsAccent;recoveryStatus.Margin=new Thickness(0,0,0,8);
+  recovery.Children.Add(recoveryStatus);
+  var backupCard=GroupCard("Preferences","Keep a local copy of your settings.",Actions(exportSettings,openSettings));
+  var troubleshootCard=GroupCard("Troubleshooting",null,safeToggle,crashToggle,Actions(crashHistory,reportButton));
+  var recoveryPair=new Grid();
+  recoveryPair.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+  recoveryPair.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+  recoveryPair.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+  recoveryPair.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+  recoveryPair.Children.Add(backupCard);recoveryPair.Children.Add(troubleshootCard);
+  void ArrangeRecoveryPair(bool wide){
+   Grid.SetColumnSpan(backupCard,wide?1:2);Grid.SetRow(troubleshootCard,wide?0:1);Grid.SetColumn(troubleshootCard,wide?1:0);Grid.SetColumnSpan(troubleshootCard,wide?1:2);
+   backupCard.Margin=new Thickness(0,0,wide?9:0,10);
+  }
+  ArrangeRecoveryPair(settingsWidth>=810);
+  recoveryPair.SizeChanged+=(_,_)=>ArrangeRecoveryPair(recoveryPair.ActualWidth>=595);
+  recovery.Children.Add(recoveryPair);
+  var advancedFeedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=settingsAccent,Margin=new Thickness(0,6,0,0),Style=recoveryFeedbackStyle};
+  advancedFeedback.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Text"){Source=recoveryStatus});
+  var reportingAdvanced=Advanced("Advanced reporting & local history",
+   FieldLabel("Reporting receiver · HTTPS"),endpointInput,saveEndpoint,
+   FieldLabel("Private tester service Client ID"),clientIdInput,
+   FieldLabel("Private tester service Client Secret"),clientSecretInput,
+   Actions(saveCredentials,clearCredentials),Actions(testConnection,testReport),
+   FieldLabel("Local diagnostics"),clearHistory,advancedFeedback);
+  var reportingSummary=new DockPanel{LastChildFill=true,Margin=new Thickness(0,0,0,2)};
+  enrollButton.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(enrollButton,Dock.Right);reportingSummary.Children.Add(enrollButton);reportingState.VerticalAlignment=VerticalAlignment.Center;reportingSummary.Children.Add(reportingState);
+  recovery.Children.Add(GroupCard("Optional beta reporting",null,reportingSummary,remoteConsent,CopyText("Only crash timestamps, exception types and Eclipse version are shared with your saved receiver."),reportingAdvanced));
+  // Keep every existing action; original receiver/service-token headings are replaced with precise field labels.
+
+  ShowSection(0);
   if (Array.Exists(args,a=>a=="--smoke-test")) {
-   window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); SelectTab(2); ShowSection(2); cpuCard.Add(50,"50%"); ramCard.Add(75,"75%"); var finish=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};finish.Tick+=(_,_)=>{finish.Stop();ShowSection(6);settingsBody.UpdateLayout();bubble.UpdateLayout();
-    var footerBounds=saveFooter.TransformToAncestor(bubble).TransformBounds(new Rect(new Point(),saveFooter.RenderSize));
-    if(saveFooter.ActualHeight<=0||footerBounds.Bottom>bubble.ActualHeight+1||navButtons.Count!=11){Environment.ExitCode=1;app.Shutdown(1);return;}
+   window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); SelectTab(2); ShowSection(2); cpuCard.Add(50,"50%"); ramCard.Add(75,"75%"); var finish=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};finish.Tick+=(_,_)=>{finish.Stop();
+    try{
+     foreach(var entry in pages){int index=Array.FindIndex(pages,p=>p.name==entry.name);ShowSection(index);settingsBody.UpdateLayout();bubble.UpdateLayout();
+      var footerBounds=saveFooter.TransformToAncestor(bubble).TransformBounds(new Rect(new Point(),saveFooter.RenderSize));
+      if(saveFooter.ActualHeight<=0||footerBounds.Bottom>bubble.ActualHeight+1||navButtons.Count!=11||pageHost.Content!=entry.panel)throw new InvalidOperationException("Settings layout: "+entry.name);
+     }
+     ShowSection(10);settingsBody.UpdateLayout();
+     if(reportingAdvanced.IsExpanded||endpointInput.IsVisible||clientSecretInput.IsVisible||!exportSettings.IsVisible||!reportButton.IsVisible)throw new InvalidOperationException("Recovery default disclosure");
+     reportingAdvanced.IsExpanded=true;settingsBody.UpdateLayout();
+     if(!endpointInput.IsVisible||!clientSecretInput.IsVisible||!testConnection.IsVisible)throw new InvalidOperationException("Recovery advanced controls");
+     reportingAdvanced.IsExpanded=false;
+    }catch(Exception error){RecordCrash(error);Environment.ExitCode=1;app.Shutdown(1);return;}
     exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};finish.Start();}; timer.Start(); };
   }
   window.Show();

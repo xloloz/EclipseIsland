@@ -102,13 +102,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.29 responsive Spotify volume and modern settings'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.30 streamlined settings and recovery'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.29'
+      BETA_VERSION: '6.1.8.30'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -144,5 +144,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Redesigned all Settings and Control Center pages with a stable dark surface, wider layout, clearer navigation, improved toggles, separate Spotify and PC readiness cards and direct access to the full Control Center. Faster direct Spotify volume dispatch and recent-device verification reuse; optional event-driven Spicetify bridge update keeps only the latest queued volume. Preserves earlier automatic setup, safety, licensing, permanent installer, and saved preferences. Official Spotify needs authorized Premium access; no silent mixer fallback on direct routes. Live Windows/Spotify testing still required. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Streamlined all eleven Settings sections with purpose-built cards, clear icons, native switches, quiet slim scrollbars, and collapsible advanced controls. Recovery now groups preferences, troubleshooting, and optional beta reporting; receiver and private token fields are hidden by default and local crash history clearing requires confirmation. Keeps all existing controls, permission and reporting consent, Spotify audio routes, saved preferences, temperature sensors, licensing and permanent updater. Windows smoke test visits all eleven pages and checks recovery disclosure. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
