@@ -4,14 +4,14 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
+using GameTarget = GameProfilesEngine.Target;
 internal static class Program {
  [System.Runtime.InteropServices.DllImport("user32.dll")]
  static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
  [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct LastInput { public uint size,tick; }
  static bool Idle(){var i=new LastInput{size=8};return GetLastInputInfo(ref i)&&unchecked((uint)Environment.TickCount-i.tick)>=300000;}
- private sealed record GameTarget(string Name,int Pid);
- static GameTarget? DetectGame(){var names=new[]{"VRChat","GTA5","GTA5_Enhanced","GTA6","FortniteClient-Win64-Shipping","r5apex","cs2","valorant-win64-shipping","Minecraft.Windows","eldenring","cod","Overwatch","RocketLeague","RobloxPlayerBeta","Cyberpunk2077","RDR2","Starfield","RainbowSix","Destiny2","Marvel-Win64-Shipping","helldivers2"};var processes=System.Diagnostics.Process.GetProcesses();try{foreach(var p in processes){try{if(Array.Exists(names,n=>string.Equals(n,p.ProcessName,StringComparison.OrdinalIgnoreCase)))return new GameTarget(p.ProcessName,p.Id);}catch{}}return null;}finally{foreach(var p in processes)p.Dispose();}}
+ static GameTarget? DetectGame()=>GameProfilesEngine.Detect();
  static bool GameRunning()=>DetectGame()!=null;
  static void Media(byte key) { keybd_event(key,0,0,UIntPtr.Zero); keybd_event(key,0,2,UIntPtr.Zero); }
  static void ApplyUpdate(string target,string parent){
@@ -166,6 +166,7 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length>0&&args[0]=="--cpu-sensor-helper"){Environment.ExitCode=args.Length==3?SensorAccessSession.Worker(args[1],args[2]):2;return;}
+  if(args.Length==2&&args[0]=="--game-profiles-test"){try{System.IO.File.WriteAllText(args[1],GameProfilesEngine.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--spotify-audio-test"){try{System.IO.File.WriteAllText(args[1],SpotifyAudioEngine.SelfTest()+"\n"+SpotifyBridge.SelfTest()+"\n"+SpotifyConnectVolume.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--readiness-test"){try{System.IO.File.WriteAllText(args[1],StartupReadiness.SelfTest()+"\n"+PermanentUpdateTarget.SelfTest()+"\n"+SensorAccessSession.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
@@ -592,11 +593,17 @@ internal static class Program {
   if(!prefs.ContainsKey("instantInstall"))prefs["instantInstall"]=true;
   Option("instantInstall","Install as soon as verified (unless gaming)");
   Option("pauseGaming","Defer updates while gaming");
-  bool gameRunning=false,gameScanBusy=false;GameTarget? detectedGame=null;Action? gameCaptureChanged=null;
+  bool gameRunning=false,gameScanBusy=false;int missingGameScans=0;GameTarget? detectedGame=null;Action? gameCaptureChanged=null;
+  string GamePreference(GameTarget target)=>target.PreferenceKey;
+  bool GamingReduced()=>GameProfilesEngine.ShouldReduce(gameRunning,Enabled("gamingReduction"),detectedGame,Enabled);
+  var gamePreference=new CheckBox{Content="Reduce Eclipse activity for this game",Foreground=Brushes.White,IsEnabled=false};
+  var gamePreferenceStatus=new TextBlock{Text="Launch a game to customize its profile.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};
+  void RefreshGamePreference(){gamePreference.IsEnabled=detectedGame!=null;gamePreference.IsChecked=detectedGame==null||Enabled(GamePreference(detectedGame));gamePreferenceStatus.Text=detectedGame is GameTarget g?GameDisplayName(g)+" · saved per executable name":"Launch a game to customize its profile.";}
+  gamePreference.Click+=(_,_)=>{if(detectedGame is not GameTarget g)return;var key=GamePreference(g);bool had=prefs.TryGetValue(key,out bool previous);prefs[key]=gamePreference.IsChecked==true;if(!SavePrefs()){if(had)prefs[key]=previous;else prefs.Remove(key);RefreshGamePreference();}refreshBudget?.Invoke();};
   string GameDisplayName(GameTarget target)=>target.Name.Equals("RocketLeague",StringComparison.OrdinalIgnoreCase)?"Rocket League":target.Name;
   var gameStatus=new TextBlock{Foreground=Brushes.Silver,Text="Game detection starting…",Margin=new Thickness(0,6,0,6)};
   var gameTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
-  async System.Threading.Tasks.Task ScanGame(){if(gameScanBusy)return;gameScanBusy=true;try{detectedGame=await System.Threading.Tasks.Task.Run(DetectGame);gameRunning=detectedGame!=null;gameStatus.Text=detectedGame is GameTarget game?"Game detected: "+GameDisplayName(game):"No supported game detected";refreshBudget?.Invoke();}catch{detectedGame=null;gameRunning=true;gameStatus.Text="Game detection unavailable";refreshBudget?.Invoke();}finally{gameScanBusy=false;gameCaptureChanged?.Invoke();}}
+  async System.Threading.Tasks.Task ScanGame(){if(gameScanBusy)return;gameScanBusy=true;try{var candidate=await System.Threading.Tasks.Task.Run(DetectGame);detectedGame=GameProfilesEngine.Debounce(detectedGame,candidate,ref missingGameScans);gameRunning=detectedGame!=null;gameStatus.Text=detectedGame is GameTarget game?"Game detected: "+GameDisplayName(game):"No supported game detected";refreshBudget?.Invoke();}catch{detectedGame=null;gameRunning=true;gameStatus.Text="Game detection unavailable";refreshBudget?.Invoke();}finally{gameScanBusy=false;RefreshGamePreference();gameCaptureChanged?.Invoke();}}
   gameTimer.Tick+=async (_,_)=>await ScanGame();
   window.Loaded+=async (_,_)=>await ScanGame();
   gameTimer.Start();window.Closed+=(_,_)=>gameTimer.Stop();
@@ -1092,9 +1099,9 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   }
   gameCaptureChanged=RefreshNativeFps;
   var gamingRefresh=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
-  void RefreshGaming(){if(!gamingPage.IsVisible)return;gamingState.Text=detectedGame is GameTarget target?GameDisplayName(target):gameRunning?"Detection unavailable":"Ready to play";gamingMode.Text=Enabled("gamingReduction")&&gameRunning?"Reduced load":"Normal";try{var mem=EclipseSensorEngine.Read();gamingRam.Text=mem.FreeRamGb is double free?$"{free:0.0} GB":"—";gamingUsed.Text=mem.RamPercent is double ram?$"{ram:0}%":"—";gamingLoad.Text=mem.CpuPercent is double cpu?$"{cpu:0}%":"—";}catch{gamingRam.Text="Unavailable";}}
+  void RefreshGaming(){if(!gamingPage.IsVisible)return;gamingState.Text=detectedGame is GameTarget target?GameDisplayName(target):gameRunning?"Detection unavailable":"Ready to play";gamingMode.Text=GamingReduced()?"Reduced load":"Normal";try{var mem=EclipseSensorEngine.Read();gamingRam.Text=mem.FreeRamGb is double free?$"{free:0.0} GB":"—";gamingUsed.Text=mem.RamPercent is double ram?$"{ram:0}%":"—";gamingLoad.Text=mem.CpuPercent is double cpu?$"{cpu:0}%":"—";}catch{gamingRam.Text="Unavailable";}}
   bool gpuCounterBusy=false;DateTime nextGpuCounter=DateTime.MinValue;
-  async void RefreshGpuCounters(){if(!gamingPage.IsVisible||manualSafeMode||gpuCounterBusy||DateTime.UtcNow<nextGpuCounter)return;gpuCounterBusy=true;nextGpuCounter=DateTime.UtcNow.AddSeconds(10);try{var reading=await System.Threading.Tasks.Task.Run(GpuInventorySensors.Read);if(gamingPage.IsVisible&&!manualSafeMode){gpuLoadCard.Text=reading.BusiestEnginePercent is double load?$"{load:0}%":"—";vramCard.Text=reading.DedicatedGb is double gb?$"{gb:0.0} GB":"—";sharedGpuCard.Text=reading.SharedGb is double shared?$"{shared:0.0} GB":"—";}}catch{gpuLoadCard.Text=vramCard.Text=sharedGpuCard.Text="—";}finally{gpuCounterBusy=false;}}
+  async void RefreshGpuCounters(){if(!gamingPage.IsVisible||manualSafeMode||gpuCounterBusy||DateTime.UtcNow<nextGpuCounter)return;gpuCounterBusy=true;nextGpuCounter=DateTime.UtcNow.AddSeconds(GamingReduced()?20:10);try{var reading=await System.Threading.Tasks.Task.Run(GpuInventorySensors.Read);if(gamingPage.IsVisible&&!manualSafeMode){gpuLoadCard.Text=reading.BusiestEnginePercent is double load?$"{load:0}%":"—";vramCard.Text=reading.DedicatedGb is double gb?$"{gb:0.0} GB":"—";sharedGpuCard.Text=reading.SharedGb is double shared?$"{shared:0.0} GB":"—";}}catch{gpuLoadCard.Text=vramCard.Text=sharedGpuCard.Text="—";}finally{gpuCounterBusy=false;}}
   gamingRefresh.Tick+=(_,_)=>{RefreshGaming();RefreshGamingSensors();RefreshGpuCounters();RefreshNativeFps();};
   gamingPage.IsVisibleChanged+=(_,_)=>{if(gamingPage.IsVisible){RefreshGaming();RefreshGpuCounters();RefreshGamingSensors();RefreshNativeFps();gamingRefresh.Start();if(detectedGame==null)_=ScanGame();}else{gamingRefresh.Stop();nativeFrames.SetTarget(null);}};
   window.Closed+=(_,_)=>{gamingRefresh.Stop();nativeFrames.Dispose();};
@@ -1147,7 +1154,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   bool componentBusy=false;long nextComponentRead=0;
   bool ComponentVisible()=>inventoryPanel.IsVisible&&Window.GetWindow(inventoryPanel) is Window owner&&owner.WindowState!=WindowState.Minimized;
   bool ComponentPaused()=>manualSafeMode||!Enabled("resourceMonitor");
-  bool ComponentReduced()=>profile==0||batteryReduced||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure);
+  bool ComponentReduced()=>profile==0||batteryReduced||(GamingReduced())||(Enabled("smartPerformance")&&resourcePressure);
   string ComponentPercent(double? value)=>value is double v?$"{v:0}%":"—";
   string ComponentGb(double? value)=>value is double v?$"{v:0.0} GB":"—";
   async System.Threading.Tasks.Task RefreshComponents(bool manual=false){
@@ -1170,7 +1177,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   componentTimer.Tick+=async (_,_)=>await RefreshComponents();
   inventoryPanel.IsVisibleChanged+=async (_,_)=>{if(inventoryPanel.IsVisible){nextComponentRead=0;componentTimer.Start();await RefreshComponents();}else componentTimer.Stop();};
   window.Closed+=(_,_)=>componentTimer.Stop();
-  hardware.Children.Insert(3,new CaptureTelemetryPanel(()=>manualSafeMode,()=>Enabled("gamingReduction")&&gameRunning));
+  hardware.Children.Insert(3,new CaptureTelemetryPanel(()=>manualSafeMode,()=>GamingReduced()));
   var gpuStatus=new TextBlock{Text="GPU temperature: not checked",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};hardware.Children.Add(new Border{CornerRadius=new CornerRadius(12),Background=new SolidColorBrush(Color.FromRgb(32,32,40)),Padding=new Thickness(12),Margin=new Thickness(0,8,0,8),Child=gpuStatus});
   if(!prefs.ContainsKey("liveGpu"))prefs["liveGpu"]=false;
   Option("liveGpu","Live NVIDIA GPU monitoring",hardware);
@@ -1189,10 +1196,11 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   bool perfBusy=false,wasMonitoring=false;int pressureSamples=0;
   void UpdateActivityBudget(){
    batteryReduced=Enabled("batterySaver")&&Forms.SystemInformation.PowerStatus.PowerLineStatus==Forms.PowerLineStatus.Offline;
-   bool reduced=manualSafeMode||batteryReduced||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure);
-   var audioTimerInterval=TimeSpan.FromMilliseconds(reduced?550:profile==0?350:profile==1?220:180);if(audioTimer.Interval!=audioTimerInterval)audioTimer.Interval=audioTimerInterval;
-   var metadataTimerInterval=TimeSpan.FromSeconds(reduced?3:1);if(metadataTimer.Interval!=metadataTimerInterval)metadataTimer.Interval=metadataTimerInterval;
-   var volumeSyncTimerInterval=TimeSpan.FromMilliseconds(reduced?180:50);if(volumeSyncTimer.Interval!=volumeSyncTimerInterval)volumeSyncTimer.Interval=volumeSyncTimerInterval;
+   bool reduced=manualSafeMode||batteryReduced||(GamingReduced())||(Enabled("smartPerformance")&&resourcePressure);
+   bool gaming=GamingReduced();
+   var audioTimerInterval=TimeSpan.FromMilliseconds(gaming?400:reduced?550:profile==0?350:profile==1?220:180);if(audioTimer.Interval!=audioTimerInterval)audioTimer.Interval=audioTimerInterval;
+   var metadataTimerInterval=TimeSpan.FromSeconds(gaming?1:reduced?3:1);if(metadataTimer.Interval!=metadataTimerInterval)metadataTimer.Interval=metadataTimerInterval;
+   var volumeSyncTimerInterval=TimeSpan.FromMilliseconds(gaming?100:reduced?180:50);if(volumeSyncTimer.Interval!=volumeSyncTimerInterval)volumeSyncTimer.Interval=volumeSyncTimerInterval;
    var interval=TimeSpan.FromSeconds(hardware.IsVisible&&!manualSafeMode?(reduced?10:5):15);if(perfTimer.Interval!=interval)perfTimer.Interval=interval;
   }
   async System.Threading.Tasks.Task RefreshPerformance(){
@@ -1220,7 +1228,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
     string ownCpu=sample.ProcessCpu is double own?$"{own:0.0}%":"Measuring…";
     cpuCard.Add(sample.SystemCpu,cpu);
     ramCard.Add(sample.MemoryPercent,sample.MemoryPercent is double m?$"{m:0}% · {(sample.TotalMemory-Math.Min(sample.TotalMemory,sample.AvailableMemory))/1073741824.0:0.0} / {sample.TotalMemory/1073741824.0:0.0} GB":"Unavailable");
-    bool reduced=manualSafeMode||batteryReduced||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure);
+    bool reduced=manualSafeMode||batteryReduced||(GamingReduced())||(Enabled("smartPerformance")&&resourcePressure);
     performance.Text=$"Eclipse CPU: {ownCpu} · RAM: {sample.WorkingSet/1048576.0:0} MB\n"+(reduced?"Reduced activity active":"Normal activity")+$" · Last reading {DateTime.Now:h:mm:ss tt}";
    }catch{if(hardware.IsVisible){cpuCard.Clear("Unavailable");ramCard.Clear("Unavailable");performance.Text="Resource readings unavailable.";}}
    finally{perfBusy=false;}
@@ -1233,7 +1241,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   EventHandler render=(_,_)=>{
    if(!window.IsVisible)return;
    double now=visualClock.Elapsed.TotalSeconds,dt=now-lastFrame;
-   if(dt<((manualSafeMode||stabilityStage>0)?.066:((profile==0||batteryReduced||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure))?.033:isExpanded?.016:.033)))return;
+   if(dt<((manualSafeMode||stabilityStage>0||(GamingReduced()))?.066:((profile==0||batteryReduced||(Enabled("smartPerformance")&&resourcePressure))?.033:isExpanded?.016:.033)))return;
    var desiredBackground=isExpanded&&selectedTab==2?settingsSurface:Enabled("glass")&&!manualSafeMode&&stabilityStage<2?glass:Brushes.Black as Brush;if(bubble.Background!=desiredBackground)bubble.Background=desiredBackground;if(!Enabled("adaptive")&&accent.Color!=Color.FromRgb(30,215,96))accent.Color=Color.FromRgb(30,215,96);double visualOpacity=Enabled("visualizer")&&!manualSafeMode&&stabilityStage<2?1:0;if(bars.Opacity!=visualOpacity)bars.Opacity=expandedBars.Opacity=visualOpacity;lastFrame=now;if(visualOpacity==0)return;
    dt=Math.Min(dt,.1);
    level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
@@ -1247,12 +1255,14 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   window.Closed+=(_,_)=>{if(renderAttached)CompositionTarget.Rendering-=render;};
 
   var collapseTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(350) };
+  bool shortcutPinned=false;
   void Expand(bool expanded) {
+   if(!expanded)shortcutPinned=false;
    if(expanded&&(stabilityStage>=3||controlCenter!=null))return;
    if(isExpanded==expanded) return;
    isExpanded=expanded;if(!expanded){ResizeSettingsWindow(false);bubble.Background=Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;}
    double width=expanded?(selectedTab==2?settingsWidth:480):240, height=expanded?(selectedTab==2?settingsHeight:selectedTab==1?350:260):40;
-   var duration=new Duration(TimeSpan.FromMilliseconds(manualSafeMode||stabilityStage>=2?0:expanded?360:320));
+   var duration=new Duration(TimeSpan.FromMilliseconds(manualSafeMode||stabilityStage>=2?0:GamingReduced()?120:expanded?360:320));
    var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
    bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Height,height,duration){EasingFunction=ease});
@@ -1275,11 +1285,15 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   var stabilityTimer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal){Interval=TimeSpan.FromMilliseconds(250)};
   stabilityTimer.Tick+=(_,_)=>{double now=stabilityClock.Elapsed.TotalMilliseconds;double gap=now-lastHeartbeat;lastHeartbeat=now;if(!Enabled("smartStability")||!window.IsVisible){stabilityStage=0;badHeartbeats=healthyHeartbeats=0;return;}if(gap>450&&gap<10000){badHeartbeats++;healthyHeartbeats=0;}else if(gap<=350){healthyHeartbeats++;if(healthyHeartbeats%4==0)badHeartbeats=Math.Max(0,badHeartbeats-1);}else{healthyHeartbeats=0;}if(badHeartbeats>=3){stabilityStage=Math.Min(3,stabilityStage+1);badHeartbeats=0;healthyHeartbeats=0;if(stabilityStage==3&&!seeking&&!volume.IsMouseCaptureWithin)Expand(false);}if(stabilityStage==3&&isExpanded&&!seeking&&!volume.IsMouseCaptureWithin)Expand(false);if(healthyHeartbeats>=80){stabilityStage=Math.Max(0,stabilityStage-1);healthyHeartbeats=0;}stabilityStatus.Text=stabilityStage switch{1=>"Stability: reduced rendering",2=>"Stability: effects suspended",3=>"Stability: compact safe mode",_=>"Stability: normal"};};
   stabilityTimer.Start();window.Closed+=(_,_)=>stabilityTimer.Stop();
+  var shortcutStatus=new TextBlock{Foreground=Brushes.Silver,Text="Ctrl + Alt + E · checking availability",TextWrapping=TextWrapping.Wrap};
+  var shortcutToggle=new CheckBox{Content="Enable Ctrl + Alt + E gaming shortcut",Foreground=Brushes.White,IsChecked=Enabled("gameShortcutEnabled")};
+  using var gameShortcut=new IslandHotkey(window,()=>{if(isExpanded){shortcutPinned=false;Expand(false);return;}if(!window.IsVisible)window.Show();Expand(true);if(isExpanded){shortcutPinned=true;collapseTimer.Stop();SelectTab(3);}},available=>shortcutStatus.Text=!Enabled("gameShortcutEnabled")?"Gaming shortcut off":available?"Ctrl + Alt + E · toggle gaming island":"Shortcut unavailable (already in use or registration failed)",Enabled("gameShortcutEnabled"));
+  shortcutToggle.Click+=(_,_)=>{bool previous=Enabled("gameShortcutEnabled");prefs["gameShortcutEnabled"]=shortcutToggle.IsChecked==true;if(!SavePrefs()){prefs["gameShortcutEnabled"]=previous;shortcutToggle.IsChecked=previous;}gameShortcut.SetEnabled(Enabled("gameShortcutEnabled"));};
   bool pasteMenuOpen=false;
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuOpeningEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=true;collapseTimer.Stop();}),true);
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuClosingEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=false;collapseTimer.Stop();collapseTimer.Start();}),true);
-  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
-  window.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape&&isExpanded){System.Windows.Input.Keyboard.ClearFocus();Expand(false);e.Handled=true;}};
+  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen||shortcutPinned)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
+  window.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape&&isExpanded){shortcutPinned=false;System.Windows.Input.Keyboard.ClearFocus();Expand(false);e.Handled=true;}};
   bubble.MouseEnter+=(_,_)=> { collapseTimer.Stop(); Expand(true); };
   bubble.MouseLeave+=(_,_)=> { collapseTimer.Stop(); collapseTimer.Start(); };
   window.Deactivated+=(_,_)=>{if(isExpanded){collapseTimer.Stop();collapseTimer.Start();}};
@@ -1339,6 +1353,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   automation.Children.Add(GroupCard("Current activity",null,stabilityStatus));
   automation.Children.Add(GroupCard("Automatic adjustments","Eclipse reduces background work when the system needs resources.",FindOption(automationOld,"gamingReduction"),FindOption(automationOld,"batterySaver"),FindOption(automationOld,"smartStability")));
 
+  automation.Children.Add(GroupCard("Game profiles","Automatic reduction is enabled by default. Customize the detected game locally.",gamePreferenceStatus,gamePreference,shortcutToggle,shortcutStatus));
   var intelOld=TakePage(intelligence);
   intelligence.Children.Add(GroupCard("PC analysis","Runs locally. No information is uploaded.",advice,analyze));
   var helpActions=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(System.Linq.Enumerable.OfType<Button>(intelOld),b=>b!=analyze));

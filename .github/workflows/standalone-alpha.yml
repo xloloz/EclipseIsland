@@ -93,6 +93,15 @@ jobs:
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Spotify audio test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Spotify audio test failed, exit $($p.ExitCode)" }
+      - name: Test automatic game selection and saved profile policy
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-game-profiles-test.txt'
+          Remove-Item $report -ErrorAction SilentlyContinue
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--game-profiles-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Game profiles test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Game profiles test failed, exit $($p.ExitCode)" }
       - name: Include optional Spotify bridge setup
         shell: pwsh
         run: Copy-Item standalone/spicetify alpha-output/spicetify -Recurse
@@ -102,13 +111,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.30 streamlined settings and recovery'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.31 automatic game profiles and responsive gaming'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.30'
+      BETA_VERSION: '6.1.8.31'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -144,5 +153,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Streamlined all eleven Settings sections with purpose-built cards, clear icons, native switches, quiet slim scrollbars, and collapsible advanced controls. Recovery now groups preferences, troubleshooting, and optional beta reporting; receiver and private token fields are hidden by default and local crash history clearing requires confirmation. Keeps all existing controls, permission and reporting consent, Spotify audio routes, saved preferences, temperature sensors, licensing and permanent updater. Windows smoke test visits all eleven pages and checks recovery disclosure. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Automatic per-game Eclipse resource reduction and saved local executable profiles, expanded game discovery and foreground preference, retention across alt-tab and two-scan exit debounce. Gaming rendering and GPU reads use a lighter refresh budget while music controls remain responsive. Configurable Ctrl+Alt+E gaming island shortcut, with Windows registration conflict status. Preserves signed updates, existing settings, temperature permissions, Spotify audio controls and the permanent installation. Unknown games are recognized heuristically; exclusive fullscreen may hide the overlay. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
