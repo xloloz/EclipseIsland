@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Text.Json;
+using System.Windows.Threading;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -16,7 +18,11 @@ internal sealed class OwnerEmbeddedPanel : Grid
     private readonly Grid webHost=new();
     private readonly StackPanel empty;
     private readonly TextBlock status,description;
-    private readonly Button signIn,retry,signOut,cancel;
+    private readonly Button signIn,retry,signOut,cancel,fitPage;
+    private readonly DispatcherTimer fitTimer;
+    private bool fitEnabled=true,fitMeasuring,fitReady;
+    private double measuredWidth,measuredHeight;
+    private DateTimeOffset resizeAt;
     private readonly OwnerOAuthSession session=new();
     private WebView2? view;
     private CancellationTokenSource? lifetime,operation;
@@ -36,6 +42,9 @@ internal sealed class OwnerEmbeddedPanel : Grid
         var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
         retry=MakeButton("Reload",false);signOut=MakeButton("Sign out",false);
         cancel=MakeButton("Cancel",false);
+        fitPage=MakeButton("Fit: On",false);fitPage.MinWidth=90;
+        fitPage.ToolTip="Automatically fit the entire dashboard. Click to use actual size.";
+        fitPage.Click+=(_,_)=>ToggleFit();
         var fallback=MakeButton("Open in browser",false);
         retry.Click+=async (_,_)=>await RunAsync(false);
         signOut.Click+=async (_,_)=>await SignOutAsync();
@@ -45,7 +54,7 @@ internal sealed class OwnerEmbeddedPanel : Grid
             try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(OwnerNavigation.CenterUrl){UseShellExecute=true});}
             catch{status.Text="Could not open the system browser.";}
         };
-        buttons.Children.Add(retry);buttons.Children.Add(signOut);buttons.Children.Add(cancel);buttons.Children.Add(fallback);
+        buttons.Children.Add(fitPage);buttons.Children.Add(retry);buttons.Children.Add(signOut);buttons.Children.Add(cancel);buttons.Children.Add(fallback);
         DockPanel.SetDock(buttons,Dock.Right);
         bar.Children.Add(buttons);
         bar.Children.Add(new TextBlock{Text="Owner Center",FontSize=22,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center});
@@ -62,6 +71,10 @@ internal sealed class OwnerEmbeddedPanel : Grid
         signIn=MakeButton("Sign in securely",true);signIn.HorizontalAlignment=HorizontalAlignment.Center;
         signIn.Click+=async (_,_)=>await RunAsync(true);
         empty.Children.Add(signIn);webHost.Children.Add(empty);
+        fitTimer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(650)};
+        fitTimer.Tick+=async (_,_)=>await FitOnceAsync();
+        webHost.SizeChanged+=(_,_)=>resizeAt=DateTimeOffset.UtcNow;
+        IsVisibleChanged+=(_,_)=>UpdateFitTimer();
         UpdateButtons();
     }
 
@@ -77,11 +90,13 @@ internal sealed class OwnerEmbeddedPanel : Grid
         signOut.IsEnabled=active&&allowed()&&!busy&&(session.HasSavedSession||view!=null);
         cancel.Visibility=busy?Visibility.Visible:Visibility.Collapsed;
         cancel.IsEnabled=busy;
+        fitPage.IsEnabled=active&&allowed()&&fitReady&&view!=null;
     }
 
     internal void HideForTab()
     {
         Visibility=Visibility.Collapsed;
+        fitTimer.Stop();
         if(!allowed())Stop();
     }
 
@@ -94,7 +109,7 @@ internal sealed class OwnerEmbeddedPanel : Grid
             active=true;attemptedRestore=false;generation++;
             lifetime=new CancellationTokenSource();
         }
-        UpdateButtons();
+        UpdateButtons();UpdateFitTimer();
         if(!attemptedRestore)
         {
             attemptedRestore=true;
@@ -110,7 +125,10 @@ internal sealed class OwnerEmbeddedPanel : Grid
 
     private void ReleaseView()
     {
+        fitTimer.Stop();fitReady=false;measuredWidth=0;measuredHeight=0;
         var old=view;view=null;
+        fitPage.Content=fitEnabled?"Fit: On":"Fit: Off";
+        fitPage.IsEnabled=false;
         if(old!=null){webHost.Children.Remove(old);try{old.Dispose();}catch{}}
         empty.Visibility=Visibility.Visible;
     }
@@ -169,7 +187,7 @@ internal sealed class OwnerEmbeddedPanel : Grid
         if(!Current(ticket)||ct.IsCancellationRequested)return;
         var options=env.CreateCoreWebView2ControllerOptions();
         options.IsInPrivateModeEnabled=true;
-        var candidate=new WebView2{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,Visibility=Visibility.Hidden};
+        var candidate=new WebView2{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,Visibility=Visibility.Hidden,ZoomFactor=1.0};
         view=candidate;webHost.Children.Add(candidate);
         await candidate.EnsureCoreWebView2Async(env,options);
         if(!Current(ticket)||ct.IsCancellationRequested||!ReferenceEquals(view,candidate))
@@ -192,7 +210,7 @@ internal sealed class OwnerEmbeddedPanel : Grid
                 e.Cancel=true;
                 if(Current(ticket))status.Text="Blocked an external or authentication redirect. Use Reload or Sign in securely.";
             }
-            else status.Text="Loading Owner Center…";
+            else {status.Text="Loading Owner Center…";fitReady=false;fitTimer.Stop();}
         };
         core.FrameNavigationStarting+=(_,e)=>{if(!Current(ticket)||!TrustedNavigation(e.Uri))e.Cancel=true;};
         core.NewWindowRequested+=(_,e)=>{
@@ -236,6 +254,8 @@ internal sealed class OwnerEmbeddedPanel : Grid
             if(e.IsSuccess&&e.HttpStatusCode>=200&&e.HttpStatusCode<400&&TrustedNavigation(core.Source))
             {
                 empty.Visibility=Visibility.Collapsed;candidate.Visibility=Visibility.Visible;
+                fitReady=true;measuredWidth=0;measuredHeight=0;UpdateFitTimer();
+                _=FitOnceAsync();
                 status.Text=session.IsRemembered?"Owner Center · encrypted sign-in saved":"Owner Center · sign-in active; no refresh session saved";
                 UpdateButtons();
             }
@@ -245,6 +265,80 @@ internal sealed class OwnerEmbeddedPanel : Grid
         };
         core.ProcessFailed+=(_,_)=>QueueSessionFailure(ticket,candidate,"Owner dashboard stopped. Click Reload to retry.");
         core.Navigate(OwnerNavigation.CenterUrl);
+    }
+
+    private void ToggleFit()
+    {
+        if(!active||!allowed()||!fitReady||view==null)return;
+        fitEnabled=!fitEnabled;
+        measuredWidth=0;measuredHeight=0;
+        if(!fitEnabled)view.ZoomFactor=OwnerDashboardFit.MaxZoom;
+        fitPage.Content=fitEnabled?"Fit: On":"Fit: Off";
+        fitPage.ToolTip=fitEnabled?"Automatically fit the entire dashboard. Click to use actual size.":"Actual size. Click to fit the page.";
+        UpdateFitTimer();
+        if(fitEnabled)_=FitOnceAsync();
+    }
+
+    private void UpdateFitTimer()
+    {
+        if(fitEnabled&&fitReady&&active&&allowed()&&IsVisible&&view!=null)fitTimer.Start();
+        else fitTimer.Stop();
+    }
+
+    // Measure only layout geometry from the trusted dashboard. Never read
+    // license values, form fields, cookies or credentials. The existing
+    // no-web-message/no-host-object authentication boundary is unchanged.
+    private const string MeasureScript="""
+(() => {
+ const d=document.documentElement,b=document.body;
+ if(!d||!b)return null;
+ return [d.clientWidth,d.clientHeight,Math.max(d.scrollWidth,b.scrollWidth),Math.max(d.scrollHeight,b.scrollHeight)];
+})()
+""";
+
+    private async Task FitOnceAsync()
+    {
+        if(fitMeasuring||!fitEnabled||!fitReady||!active||!allowed()||!IsVisible||
+           Window.GetWindow(this)?.WindowState==WindowState.Minimized||
+           view is not WebView2 candidate||candidate.CoreWebView2 is not CoreWebView2 core||
+           !TrustedNavigation(core.Source))return;
+        if(DateTimeOffset.UtcNow-resizeAt<TimeSpan.FromMilliseconds(200))return;
+        var ticket=generation;
+        fitMeasuring=true;
+        try
+        {
+            double width=webHost.ActualWidth,height=webHost.ActualHeight;
+            if(width<1||height<1)return;
+            double current=candidate.ZoomFactor;
+            if(measuredWidth>0&&measuredHeight>0&&
+                (Math.Abs(width-measuredWidth)>6||Math.Abs(height-measuredHeight)>6))
+            {
+                double resized=OwnerDashboardFit.Resized(current,measuredWidth,measuredHeight,width,height);
+                if(resized-current>.025)
+                {
+                    candidate.ZoomFactor=resized;current=resized;
+                    await Task.Delay(100);
+                }
+            }
+            measuredWidth=width;measuredHeight=height;
+            if(!Current(ticket)||!fitReady||!fitEnabled||!ReferenceEquals(view,candidate)||!TrustedNavigation(core.Source))return;
+            var json=await core.ExecuteScriptAsync(MeasureScript);
+            if(!Current(ticket)||!fitReady||!fitEnabled||!ReferenceEquals(view,candidate)||!TrustedNavigation(core.Source))return;
+            using var result=JsonDocument.Parse(json);
+            var a=result.RootElement;
+            if(a.ValueKind!=JsonValueKind.Array||a.GetArrayLength()!=4)return;
+            var g=new OwnerDashboardFit.Geometry(a[0].GetDouble(),a[1].GetDouble(),a[2].GetDouble(),a[3].GetDouble());
+            if(!OwnerDashboardFit.Valid(g))return;
+            current=candidate.ZoomFactor;
+            double next=OwnerDashboardFit.Next(current,g);
+            if(Math.Abs(current-next)>.001)candidate.ZoomFactor=next;
+            fitPage.Content="Fit: "+Math.Round(next*100)+"%";
+            fitPage.ToolTip=next<=OwnerDashboardFit.MinZoom+.001&&OwnerDashboardFit.Overflows(g)
+                ?"Minimum fit zoom reached. Maximize the window or use scrolling/actual size for a very long list."
+                :"Fit page on. Automatically adjusts to the dashboard and window. Click to use actual size.";
+        }
+        catch{ /* Fit is presentation-only; keep the authenticated dashboard usable. */ }
+        finally{fitMeasuring=false;}
     }
 
     private static CoreWebView2WebResourceResponse Denied(CoreWebView2Environment env,int status)=>
@@ -303,6 +397,6 @@ internal sealed class OwnerEmbeddedPanel : Grid
         string runtime;
         try{runtime=CoreWebView2Environment.GetAvailableBrowserVersionString();}
         catch(WebView2RuntimeNotFoundException){runtime="Not installed (external browser fallback)";}
-        return OwnerOAuthSession.SelfTest()+"\nPASS: lazy dashboard, non-owner denial, strict request origin and WebView2 loader. Runtime: "+runtime;
+        return OwnerOAuthSession.SelfTest()+"\n"+OwnerDashboardFit.SelfTest()+"\nPASS: lazy dashboard, non-owner denial, strict request origin and WebView2 loader. Runtime: "+runtime;
     }
 }

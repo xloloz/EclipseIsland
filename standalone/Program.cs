@@ -1204,6 +1204,24 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   settingsPage.Children.Add(settingsBody);
   Window? controlCenter=null; Action? collapseForCenter=null;
   OwnerEmbeddedPanel? ownerEmbedded=null;
+  // Use the current monitor's work area on the first Owner activation. A
+  // larger canvas keeps the adaptive dashboard zoom legible. Other settings
+  // still open at their previous size; never force a maximized window.
+  void ExpandOwnerCenter(Window center){
+   if(center.WindowState!=WindowState.Normal)return;
+   try{
+    var dpi=VisualTreeHelper.GetDpi(center);
+    var work=Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(center).Handle).WorkingArea;
+    double left=work.Left/dpi.DpiScaleX,top=work.Top/dpi.DpiScaleY,w=work.Width/dpi.DpiScaleX,h=work.Height/dpi.DpiScaleY;
+    double targetW=Math.Min(w,Math.Max(center.MinWidth,Math.Min(1600,w*.94)));
+    double targetH=Math.Min(h,Math.Max(center.MinHeight,Math.Min(1050,h*.94)));
+    double newW=Math.Min(w,Math.Max(center.ActualWidth,targetW)),newH=Math.Min(h,Math.Max(center.ActualHeight,targetH));
+    if(newW<=0||newH<=0)return;
+    center.Left=Math.Clamp(center.Left+(center.ActualWidth-newW)/2,left,Math.Max(left,left+w-newW));
+    center.Top=Math.Clamp(center.Top+(center.ActualHeight-newH)/2,top,Math.Max(top,top+h-newH));
+    center.Width=newW;center.Height=newH;
+   }catch{/* The existing resizable window remains usable. */}
+  }
   void UpdateOwnerEmbedded(){
    bool permitted=OwnerAccessCurrent();
    if(controlCenter==null||!permitted){
@@ -1218,6 +1236,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    }
    detailScroll.Visibility=Visibility.Collapsed;
    if(ownerEmbedded==null){
+    ExpandOwnerCenter(controlCenter);
     ownerEmbedded=new OwnerEmbeddedPanel(OwnerAccessCurrent);
     Grid.SetColumn(ownerEmbedded,1);Grid.SetRow(ownerEmbedded,0);
     settingsBody.Children.Add(ownerEmbedded);

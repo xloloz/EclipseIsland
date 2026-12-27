@@ -200,13 +200,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.43 secure desktop owner OAuth'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.44 adaptive owner dashboard fit'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.43'
+      BETA_VERSION: '6.1.8.44'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -242,5 +242,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Fixes the blocked Google sign-in inside the Owner tab with Cloudflare Managed OAuth. Authentication opens the default system browser and returns to Eclipse using a loopback callback with S256 PKCE and validated state. Refresh sessions are encrypted using Windows DPAPI and restored on reopen/restart; the isolated embedded dashboard receives authorization only for the exact Owner Center origin. Includes sign-out, cancellation, actionable setup errors and external-browser fallback. Requires Managed OAuth on the existing owner Access application with public loopback client registration permitted. Owner Only policy, signed updates and other features remain unchanged."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Owner Center now automatically expands to a larger monitor-aware Control Center window and fits the authenticated dashboard to the available viewport, including dynamically loaded license rows. Fit is on by default and updates on resize and content changes; a fit toggle restores actual size. Extremely long lists remain scrollable at the browser minimum zoom rather than being clipped. Secure external Google OAuth, Windows-encrypted session restoration, owner entitlement, signed updates and existing modules are unchanged."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
