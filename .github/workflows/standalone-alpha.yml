@@ -66,6 +66,15 @@ jobs:
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Gaming layout test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Gaming layout test failed, exit $($p.ExitCode)" }
+      - name: Test CPU temperature selection and Windows probe
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-temperature-test.txt'
+          Remove-Item $report -ErrorAction SilentlyContinue
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--temperature-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Temperature test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Temperature test failed, exit $($p.ExitCode)" }
       - name: Include optional Spotify bridge setup
         shell: pwsh
         run: Copy-Item standalone/spicetify alpha-output/spicetify -Recurse
@@ -75,13 +84,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.23 verify gaming layout and saved preference'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.24 Ryzen temperature and driver diagnostics'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.23'
+      BETA_VERSION: '6.1.8.24'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -117,5 +126,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Standalone beta with two evenly spaced rows of five Gaming metrics, a wider dashboard, and a locally saved live temperature opt-in. Keeps the independent DirectX presented FPS capture and existing hardware readings. New temperature preference defaults off until enabled once. Windows layout, persistence, sensor and trace tests must pass. CPU temperature support still depends on hardware and driver access. Not a stable release."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Standalone beta updates LibreHardwareMonitorLib to 0.9.6 (MPL-2.0, https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6), replaces the legacy hardware access path, prioritizes AMD Tdie/Tctl-Tdie and Intel package temperatures, and reports missing or unavailable drivers without invented readings. CPU access may require the separately installed official signed PawnIO driver (https://pawnio.eu/). Eclipse does not silently install a driver or alter Windows security. Keeps saved temperature preferences, native FPS, GPU sensors and balanced layout. Windows selection and probe tests must pass; real Ryzen testing remains necessary. Not a stable release."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }

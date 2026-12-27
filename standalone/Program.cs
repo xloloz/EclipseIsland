@@ -166,6 +166,7 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
+  if(args.Length==2&&args[0]=="--temperature-test"){try{System.IO.File.WriteAllText(args[1],TemperatureSensorEngine.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--gaming-layout-test"){try{System.IO.File.WriteAllText(args[1],GamingDashboard.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--frame-capture-test"){System.IO.File.WriteAllText(args[1],NativeFrameCapture.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--component-sensor-test"){System.IO.File.WriteAllText(args[1],ComponentSensorEngine.IntegrationTest());return;}
@@ -697,9 +698,28 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   var gamingLoad=gamingPage["CPU LOAD"];var gamingFps=gamingPage["PRESENT FPS"];var gamingCpu=gamingPage["CPU TEMP"];var gamingGpu=gamingPage["GPU TEMP"];
   var gpuLoadCard=gamingPage["GPU ENGINE"];var vramCard=gamingPage["VRAM USED"];var sharedGpuCard=gamingPage["SHARED GPU RAM"];
   gamingFps.Text="Waiting…";
-  bool gamingSensorBusy=false;DateTime nextGamingSensor=DateTime.MinValue;
-  async void RefreshGamingSensors(){if(!gamingPage.IsVisible||gamingSensors.IsChecked!=true||manualSafeMode||gamingSensorBusy||DateTime.UtcNow<nextGamingSensor)return;gamingSensorBusy=true;nextGamingSensor=DateTime.UtcNow.AddSeconds(30);try{var readings=await System.Threading.Tasks.Task.Run(()=>{var computer=new LibreHardwareMonitor.Hardware.Computer{IsCpuEnabled=true,IsGpuEnabled=true};float? cpu=null,gpu=null;try{computer.Open();foreach(var hw in computer.Hardware){hw.Update();foreach(var s in hw.Sensors){if(s.SensorType!=LibreHardwareMonitor.Hardware.SensorType.Temperature||s.Value is not float v||!float.IsFinite(v)||v<=0||v>125)continue;if(hw.HardwareType==LibreHardwareMonitor.Hardware.HardwareType.Cpu&&(s.Name.Contains("Package",StringComparison.OrdinalIgnoreCase)||s.Name.Contains("Tctl/Tdie",StringComparison.OrdinalIgnoreCase)))cpu=cpu.HasValue?Math.Max(cpu.Value,v):v;if(hw.HardwareType.ToString().StartsWith("Gpu",StringComparison.Ordinal)&&s.Name.Equals("GPU Core",StringComparison.OrdinalIgnoreCase))gpu=gpu.HasValue?Math.Max(gpu.Value,v):v;}}return(cpu,gpu);}finally{computer.Close();}});if(gamingPage.IsVisible&&gamingSensors.IsChecked==true&&!manualSafeMode){gamingCpu.Text=readings.cpu is float ct?$"{ct:0} °C":"—";gamingGpu.Text=readings.gpu is float gt?$"{gt:0} °C":"—";}}catch{gamingCpu.Text=gamingGpu.Text="—";}finally{gamingSensorBusy=false;}}
-  gamingPage.BindTemperaturePreference(prefs,SavePrefs,enabled=>{nextGamingSensor=DateTime.MinValue;if(enabled)RefreshGamingSensors();else gamingCpu.Text=gamingGpu.Text="—";});
+  bool gamingSensorBusy=false,temperatureSetup=false;DateTime nextGamingSensor=DateTime.MinValue;
+  void ShowTemperatures(TemperatureSensorEngine.Reading cpu,TemperatureSensorEngine.Reading gpu){
+   gamingCpu.Text=cpu.Display;gamingGpu.Text=gpu.Display;gamingCpu.ToolTip=cpu.Detail+(cpu.DriverSetup?" Click this reading for setup.":"");gamingGpu.ToolTip=gpu.Detail;
+   temperatureSetup=cpu.DriverSetup;gamingCpu.Cursor=temperatureSetup?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;gamingCpu.TextDecorations=temperatureSetup?TextDecorations.Underline:null;
+  }
+  gamingCpu.MouseLeftButtonUp+=(_,_)=>{if(!temperatureSetup)return;if(System.Windows.MessageBox.Show("CPU temperature needs the official signed PawnIO hardware-access driver. This opens its official site; Eclipse never installs a driver automatically. Choose the signed official edition, keep Windows security enabled, and restart Eclipse after setup. Continue?","CPU temperature setup",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes){try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(TemperatureSensorEngine.DriverUrl){UseShellExecute=true});}catch{gamingCpu.ToolTip="Open "+TemperatureSensorEngine.DriverUrl+" in your browser.";}}};
+  var temperatureHelp=new Button{Content="CPU temperature driver help",Width=220,Margin=new Thickness(0,4,0,4)};Round(temperatureHelp);hardware.Children.Add(temperatureHelp);
+  hardware.Children.Add(new TextBlock{Text="Temperature readings use LibreHardwareMonitor 0.9.6 (MPL-2.0). A signed PawnIO driver may be needed for CPU sensors; no separate monitoring app is required. No driver is installed or security settings changed automatically.",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap});
+  temperatureHelp.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(TemperatureSensorEngine.DriverUrl){UseShellExecute=true});}catch{temperatureHelp.ToolTip=TemperatureSensorEngine.DriverUrl;}};
+  bool CanReadTemperature()=>gamingPage.IsVisible&&gamingSensors.IsChecked==true&&!manualSafeMode&&Enabled("resourceMonitor");
+  async void RefreshGamingSensors(){
+   if(!gamingPage.IsVisible)return;
+   if(gamingSensors.IsChecked!=true){ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());return;}
+   if(manualSafeMode||!Enabled("resourceMonitor")){ShowTemperatures(TemperatureSensorEngine.Paused(),TemperatureSensorEngine.Paused());nextGamingSensor=DateTime.MinValue;return;}
+   if(gamingSensorBusy||DateTime.UtcNow<nextGamingSensor)return;gamingSensorBusy=true;nextGamingSensor=DateTime.UtcNow.AddSeconds(30);
+   if(gamingCpu.Text=="Off"||gamingCpu.Text=="Paused"||gamingCpu.Text=="—")ShowTemperatures(TemperatureSensorEngine.Waiting(),TemperatureSensorEngine.Waiting());
+   try{var snapshot=await System.Threading.Tasks.Task.Run(TemperatureSensorEngine.Read);if(CanReadTemperature())ShowTemperatures(snapshot.Cpu,snapshot.Gpu);}
+   catch{if(CanReadTemperature()){var unavailable=TemperatureSensorEngine.Unavailable();ShowTemperatures(unavailable.Cpu,unavailable.Gpu);}}
+   finally{gamingSensorBusy=false;}
+  }
+  gamingPage.BindTemperaturePreference(prefs,SavePrefs,enabled=>{nextGamingSensor=DateTime.MinValue;if(enabled)RefreshGamingSensors();else ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());});
+  if(gamingSensors.IsChecked!=true)ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());
   using var nativeFrames=new NativeFrameCapture();
   void RefreshNativeFps(){
    bool allowed=gamingPage.IsVisible&&!manualSafeMode&&Enabled("resourceMonitor")&&Enabled("nativeFps");
