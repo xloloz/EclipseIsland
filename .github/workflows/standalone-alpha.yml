@@ -84,6 +84,15 @@ jobs:
           if (!$p.WaitForExit(90000)) { $p.Kill(); throw 'Readiness test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Readiness test failed, exit $($p.ExitCode)" }
+      - name: Test dual Spotify audio routes and Windows audio probe
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-spotify-audio-test.txt'
+          Remove-Item $report -ErrorAction SilentlyContinue
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--spotify-audio-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Spotify audio test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Spotify audio test failed, exit $($p.ExitCode)" }
       - name: Include optional Spotify bridge setup
         shell: pwsh
         run: Copy-Item standalone/spicetify alpha-output/spicetify -Recurse
@@ -93,13 +102,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.25 CPU sensor access and automatic setup'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.26 resilient Spotify volume and native playback'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.25'
+      BETA_VERSION: '6.1.8.26'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -135,5 +144,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Standalone beta adds explicit user-approved, temporary CPU temperature helper access. Main app can run at normal permission; helper performs CPU readings only and stops on disconnect, opt-out or idle expiry. Adds automatic startup readiness checks, idle hardware inventory, safe defaults for fresh installs, and signed in-place update targeting an existing recognized permanent installation. Preserves existing preferences, license, gaming reduction, native FPS, temperature driver guidance and update signature verification. No auto-elevation, unattended driver installs or security changes. Windows UAC and actual CPU hardware need PC validation. Not a stable release."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Improves both Spotify audio modes: optional Spicetify internal volume and Windows-native per-app volume. Coalesces native writes off the UI thread; auto-detects route changes, respects Windows mute and other apps, refreshes external volume, handles endpoint changes, and expires stale bridge commands. Adds Spotify-targeted native media transport, metadata and seek when exposed by Windows. No automatic Spotify modification or Spicetify install; Windows volume does not change the internal Spotify slider. Preserves automatic setup, isolated CPU helper, signed permanent-folder updater and prior gaming improvements. Windows CI tests route and session selection; real Spotify and hardware testing still needed. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
