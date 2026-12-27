@@ -166,7 +166,7 @@ internal static class Program {
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
-  if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();var first=EclipseSensorEngine.Read();System.Threading.Thread.Sleep(1200);var second=EclipseSensorEngine.Read();if(first.FreeRamGb is not double free||free<=0||second.RamPercent is not double ram||ram<0||ram>100||second.CpuPercent is not double cpu||cpu<0||cpu>100)throw new InvalidOperationException("Native sensor smoke test failed");return;}
+  if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();var sensorFirst=EclipseSensorEngine.Read();System.Threading.Thread.Sleep(1200);var second=EclipseSensorEngine.Read();if(sensorFirst.FreeRamGb is not double free||free<=0||second.RamPercent is not double ram||ram<0||ram>100||second.CpuPercent is not double cpu||cpu<0||cpu>100)throw new InvalidOperationException("Native sensor smoke test failed");return;}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   int startupDelay=10;try{using var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\EclipseIsland");startupDelay=Math.Clamp((int)(k?.GetValue("StartupDelay")??10),0,60);}catch{}
