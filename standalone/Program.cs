@@ -70,7 +70,7 @@ internal static class Program {
   if(!deviceRsa.VerifyData(nonce,DeviceIdentity.SignChallenge(nonce),System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.RSASignaturePadding.Pkcs1))throw new InvalidOperationException("Device proof failed");
   OfflineExpires=expires;
  }
- static async System.Threading.Tasks.Task VerifyDeviceLicense(string licensePath,string entered=""){
+ static async System.Threading.Tasks.Task VerifyDeviceLicense(string licensePath,string entered="",string username=""){
     var scope=System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1");
     string license=entered;
     if(string.IsNullOrEmpty(license)){if(!System.IO.File.Exists(licensePath)){throw new InvalidOperationException("Enter your individual beta license.");}var clear=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(licensePath),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);try{license=System.Text.Encoding.UTF8.GetString(clear);}finally{Array.Clear(clear,0,clear.Length);}}
@@ -87,7 +87,7 @@ internal static class Program {
      response.EnsureSuccessStatusCode();
      return System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
-    using var challenge=await Post("/challenge",new{license,publicKey});
+    using var challenge=await Post("/challenge",new{license,publicKey,username});
     var id=challenge.RootElement.GetProperty("id").GetString()??"";
     var nonce=Convert.FromHexString(challenge.RootElement.GetProperty("nonce").GetString()??"");
     if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[a-fA-F0-9]{64}\z")||nonce.Length!=32)throw new InvalidOperationException();
@@ -110,7 +110,7 @@ internal static class Program {
  }
  static bool RequireLicense(string[] args){
   var path=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","license-v1.dat");
-  var gate=new Window{Title="Eclipse Island | Activation",Width=490,Height=510,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,Foreground=Brushes.White};
+  var gate=new Window{Title="Eclipse Island | Activation",Width=490,Height=620,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,Foreground=Brushes.White};
   var shell=new Border{CornerRadius=new CornerRadius(26),BorderThickness=new Thickness(1),BorderBrush=new SolidColorBrush(Color.FromRgb(57,53,75)),Background=new LinearGradientBrush(Color.FromRgb(35,30,52),Color.FromRgb(14,15,21),90)};
   gate.Content=shell;
   var body=new StackPanel{Margin=new Thickness(32)};shell.Child=body;
@@ -121,7 +121,7 @@ internal static class Program {
   gate.PreviewMouseLeftButtonDown+=(_,e)=>{
    var node=e.OriginalSource as DependencyObject;
    while(node!=null){
-    if(node==close||node is Button||node is PasswordBox)return;
+    if(node==close||node is Button||node is PasswordBox||node is TextBox)return;
     node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
    }
    try{gate.DragMove();}catch(InvalidOperationException){}
@@ -131,6 +131,9 @@ internal static class Program {
   emblem.Children.Add(new System.Windows.Shapes.Ellipse{Fill=new SolidColorBrush(Color.FromRgb(30,26,45)),Width=43,Height=43,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top});body.Children.Add(emblem);
   body.Children.Add(new TextBlock{Text="Unlock your Eclipse",FontSize=28,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextAlignment=TextAlignment.Center});
   body.Children.Add(new TextBlock{Text="Activate once with your personal license.\nYour access is securely linked to this PC.",TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center,Foreground=Brushes.Silver,Margin=new Thickness(0,8,0,22)});
+  body.Children.Add(new TextBlock{Text="USERNAME (optional until server upgrade)",FontSize=11,Foreground=Brushes.Silver,Margin=new Thickness(0,0,0,7)});
+  var usernameInput=new TextBox{MaxLength=32,Height=34,Foreground=Brushes.White,Background=new SolidColorBrush(Color.FromRgb(25,25,36)),Padding=new Thickness(8,5,8,0)};body.Children.Add(usernameInput);
+  body.Children.Add(new TextBlock{Text="Your username is shared with the license administrator when supported by the service.",Foreground=Brushes.Silver,FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,10)});
   body.Children.Add(new TextBlock{Text="LICENSE KEY",FontSize=11,Foreground=Brushes.Silver,Margin=new Thickness(0,0,0,7)});
   var input=new PasswordBox{MaxLength=64,Height=36,Background=Brushes.Transparent,Foreground=Brushes.White,BorderThickness=new Thickness(0),Padding=new Thickness(10,7,10,0)};
   body.Children.Add(new Border{CornerRadius=new CornerRadius(10),Background=new SolidColorBrush(Color.FromRgb(25,25,36)),BorderBrush=new SolidColorBrush(Color.FromRgb(65,61,83)),BorderThickness=new Thickness(1),Child=input});
@@ -146,7 +149,7 @@ internal static class Program {
   async System.Threading.Tasks.Task Check(){
    if(busy||closed)return;busy=true;activate.IsEnabled=false;input.IsEnabled=false;status.Text="Verifying securely…";
    string entered=input.Password.Trim();input.Clear();
-   try{await VerifyDeviceLicense(path,entered);if(!closed)gate.DialogResult=true;}
+   try{var username=usernameInput.Text.Trim();if(username.Length>0&&!System.Text.RegularExpressions.Regex.IsMatch(username,@"\A[a-zA-Z0-9_.-]{3,32}\z")){status.Text="Use 3–32 letters, numbers, periods, underscores or hyphens.";return;}await VerifyDeviceLicense(path,entered,username);if(!closed)gate.DialogResult=true;}
    catch(System.Net.Http.HttpRequestException ex){status.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected. Check expiration, revocation or device binding.":ex.StatusCode.HasValue?"License service returned HTTP "+(int)ex.StatusCode.Value+". Retry or contact support.":"Cannot reach licensing service. Check your connection.";}
    catch(Exception ex){status.Text=ex is InvalidOperationException&&ex.Message=="Enter your individual beta license."?ex.Message:"Verification failed. Check your license, connection and TPM.";}
    finally{busy=false;activate.IsEnabled=true;input.IsEnabled=true;}
