@@ -112,7 +112,7 @@ internal sealed class GamingDashboard : StackPanel
         dashboard.Game.Text = "Rocket League";
         dashboard["PRESENT FPS"].Text = "Access denied";
         dashboard["CPU LOAD"].Text = "100%";
-        dashboard["CPU TEMP"].Text = "Driver needed";
+        dashboard["CPU TEMP"].Text = "Allow access";
         dashboard["GPU ENGINE"].Text = "100%";
         dashboard["GPU TEMP"].Text = "105 °C";
         dashboard["FREE RAM"].Text = "128.0 GB";

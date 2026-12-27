@@ -165,6 +165,8 @@ internal static class Program {
   return gate.ShowDialog()==true;
  }
  [STAThread] static void Main(string[] args) {
+  if(args.Length>0&&args[0]=="--cpu-sensor-helper"){Environment.ExitCode=args.Length==3?SensorAccessSession.Worker(args[1],args[2]):2;return;}
+  if(args.Length==2&&args[0]=="--readiness-test"){try{System.IO.File.WriteAllText(args[1],StartupReadiness.SelfTest()+"\n"+PermanentUpdateTarget.SelfTest()+"\n"+SensorAccessSession.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   if(args.Length==2&&args[0]=="--temperature-test"){try{System.IO.File.WriteAllText(args[1],TemperatureSensorEngine.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--gaming-layout-test"){try{System.IO.File.WriteAllText(args[1],GamingDashboard.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -324,11 +326,14 @@ internal static class Program {
   var updateProgress=new ProgressBar{Height=6,Minimum=0,Maximum=100,Visibility=Visibility.Collapsed,Margin=new Thickness(0,4,0,4)};
   settingsPage.Children.Add(new TextBlock{Text="Installed version: "+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version,Foreground=Brushes.Silver,FontSize=12,Margin=new Thickness(0,0,0,5)});settingsPage.Children.Add(updateStatus);settingsPage.Children.Add(updateButton);settingsPage.Children.Add(updateProgress);settingsPage.Children.Add(installButton);
   var prefPath=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","settings.json");
+  var installFolder=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"App");
+  bool firstLaunch=!System.IO.File.Exists(prefPath);
   var prefs=new System.Collections.Generic.Dictionary<string,bool>();
   try{prefs=System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string,bool>>(System.IO.File.ReadAllText(prefPath))??prefs;}catch{}
-  foreach(var key in new[]{"autoCheck","autoDownload","autoInstall"})if(!prefs.ContainsKey(key))prefs[key]=true;
+  bool defaultsChanged=StartupReadiness.ApplyDefaults(prefs,firstLaunch);
   bool Enabled(string key)=>!prefs.TryGetValue(key,out bool value)||value;
   bool SavePrefs(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);return true;}catch{updateStatus.Text="Could not save settings.";return false;}}
+  if(defaultsChanged)SavePrefs();
   Action? refreshBudget=null;
   var options=new StackPanel();
   bool manualSafeMode=Array.Exists(args,a=>a=="--safe-mode");
@@ -351,7 +356,9 @@ internal static class Program {
   void AddSensorSection(string heading,TextBlock readings){inventoryPanel.Children.Add(new TextBlock{Text=heading,Foreground=Brushes.White,FontSize=13,Margin=new Thickness(0,6,0,0)});inventoryPanel.Children.Add(readings);}
   AddSensorSection("INDIVIDUAL GPUs",adapterText);AddSensorSection("LOGICAL CPU PROCESSORS",coreText);AddSensorSection("PHYSICAL DRIVES",driveText);
   hardware.Children.Add(new Border{CornerRadius=new CornerRadius(12),Background=new SolidColorBrush(Color.FromRgb(30,30,38)),Padding=new Thickness(12),Margin=new Thickness(0,8,0,8),Child=inventoryPanel});
-  inventoryButton.Click+=async (_,_)=>{inventoryButton.IsEnabled=false;inventoryText.Text="Scanning local hardware…";try{inventoryText.Text=await System.Threading.Tasks.Task.Run(HardwareInventory.Scan);}catch{inventoryText.Text="Hardware inventory unavailable.";}finally{inventoryButton.IsEnabled=true;}};
+  bool inventoryScanned=false;
+  async System.Threading.Tasks.Task ScanInventory(){if(!inventoryButton.IsEnabled)return;inventoryButton.IsEnabled=false;inventoryText.Text="Scanning local hardware…";try{inventoryText.Text=await System.Threading.Tasks.Task.Run(HardwareInventory.Scan);inventoryScanned=true;}catch{inventoryText.Text="Hardware inventory unavailable.";}finally{inventoryButton.IsEnabled=true;}}
+  inventoryButton.Click+=async (_,_)=>await ScanInventory();
 
   var mode=new ComboBox{Margin=new Thickness(0,4,0,8)};foreach(var name in new[]{"Automatic","Lightweight","Balanced","Performance"})mode.Items.Add(name);
   mode.SelectedIndex=prefs.TryGetValue("profileLight",out var light)&&light?1:prefs.TryGetValue("profileBalanced",out var balanced)&&balanced?2:prefs.TryGetValue("profileFast",out var fast)&&fast?3:0;
@@ -364,10 +371,34 @@ internal static class Program {
   void Option(string key,string label,StackPanel? target=null){var toggle=new Button{Height=32,Background=Brushes.Transparent,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(0)};var toggleTemplate=new ControlTemplate(typeof(Button));var toggleBorder=new FrameworkElementFactory(typeof(Border));toggleBorder.SetValue(Border.BackgroundProperty,Brushes.Transparent);var togglePresenter=new FrameworkElementFactory(typeof(ContentPresenter));togglePresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Stretch);togglePresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);toggleBorder.AppendChild(togglePresenter);toggleTemplate.VisualTree=toggleBorder;toggle.Template=toggleTemplate;var row=new DockPanel();var track=new Border{Width=36,Height=20,CornerRadius=new CornerRadius(10),VerticalAlignment=VerticalAlignment.Center};var thumb=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=Brushes.White,Margin=new Thickness(3)};track.Child=thumb;DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);row.Children.Add(new TextBlock{Text=label,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center});toggle.Content=row;void Refresh(){bool on=Enabled(key);track.Background=new SolidColorBrush(on?Color.FromRgb(35,170,100):Color.FromRgb(65,65,72));thumb.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}toggle.Click+=(_,_)=>{prefs[key]=!Enabled(key);SavePrefs();Refresh();refreshBudget?.Invoke();};Refresh();(target??options).Children.Add(toggle);}
   Option("smartPerformance","Adaptive resource management",hardware);
   Option("batterySaver","Reduce activity on battery",hardware);
+  var readinessSummary=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,5),Text="Automatic setup checks pending…"};
   var diagnostics=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8),Text="Run checks to inspect local access."};compatibility.Children.Add(diagnostics);
   var checkAccess=new Button{Content="Run compatibility checks",Margin=new Thickness(0,4,0,4)};Round(checkAccess);checkAccess.Width=210;compatibility.Children.Add(checkAccess);
-  async System.Threading.Tasks.Task CheckAccess(){if(!checkAccess.IsEnabled)return;checkAccess.IsEnabled=false;checkAccess.Content="Checking…";diagnostics.Text="Checking local permissions and compatibility…";try{await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);bool spotify=bridge.Read(out double ignored);var report=await System.Threading.Tasks.Task.Run(()=>{string write="Unavailable",audio="Unavailable";try{var dir=System.IO.Path.GetDirectoryName(Environment.ProcessPath)!;var probe=System.IO.Path.Combine(dir,".eclipse-access-"+Guid.NewGuid().ToString("N"));using(var f=new System.IO.FileStream(probe,System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.None,1,System.IO.FileOptions.DeleteOnClose)){f.WriteByte(0);}write="Available";}catch{}try{using var e=new MMDeviceEnumerator();audio=e.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active).Count>0?"Available":"No active output";}catch{}return (write,audio);});int tier=RenderCapability.Tier>>16;diagnostics.Text="Last checked: "+DateTime.Now.ToString("h:mm:ss tt")+"\nUpdate folder: "+report.write+"\nAudio endpoints: "+report.audio+"\nSpotify bridge: "+(spotify?"Connected":"Not connected")+"\nGraphics tier: "+tier+"\n"+(report.write!="Available"?"Move Eclipse to a writable user folder.\n":"")+(report.audio!="Available"?"Connect an audio output and check Windows sound settings.\n":"")+(!spotify?"Open Spotify and verify the Spicetify bridge.\n":"")+(tier==0?"Software rendering detected; use lightweight mode.\n":"")+"Administrator access: not required for core features";}catch{diagnostics.Text="Some checks could not complete.";}finally{checkAccess.Content="Run compatibility checks";checkAccess.IsEnabled=true;}}
+  async System.Threading.Tasks.Task CheckAccess(){
+   if(!checkAccess.IsEnabled)return;
+   checkAccess.IsEnabled=false;checkAccess.Content="Checking…";diagnostics.Text=readinessSummary.Text="Checking local permissions and compatibility…";
+   try{
+    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+    bool spotify=bridge.Read(out double ignored);
+    var report=await System.Threading.Tasks.Task.Run(()=>{
+     string write="Unavailable",audio="Unavailable",target="Not verified";
+     try{
+      var version=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version!;
+      var selected=PermanentUpdateTarget.Select(Environment.ProcessPath!,version,installFolder);target=selected.Permanent?"Permanent installation":"Running installation";
+      var dir=System.IO.Path.GetDirectoryName(selected.Path)!;var probe=System.IO.Path.Combine(dir,".eclipse-access-"+Guid.NewGuid().ToString("N"));
+      using(var f=new System.IO.FileStream(probe,System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.None,1,System.IO.FileOptions.DeleteOnClose)){f.WriteByte(0);}write="Available";
+     }catch{}
+     try{using var e=new MMDeviceEnumerator();audio=e.EnumerateAudioEndPoints(DataFlow.Render,DeviceState.Active).Count>0?"Available":"No active output";}catch{}
+     return(write,audio,target,driver:TemperatureSensorEngine.DriverReadiness());
+    });
+    int tier=RenderCapability.Tier>>16;
+    readinessSummary.Text=report.write=="Available"&&report.audio=="Available"?"Core setup checks passed · adaptive mode ready.":"Setup checks complete · see Permissions for items to review.";
+    diagnostics.Text="Last checked: "+DateTime.Now.ToString("h:mm:ss tt")+"\nUpdate folder: "+report.target+" · "+report.write+"\nAudio endpoints: "+report.audio+"\nSpotify bridge: "+(spotify?"Connected":"Optional bridge not connected")+"\nGraphics tier: "+tier+"\n"+report.driver+"\n"+(report.write!="Available"?"Verify the permanent installation or move Eclipse to a writable user folder.\n":"")+(report.audio!="Available"?"Connect an audio output and check Windows sound settings.\n":"")+(tier==0?"Software rendering detected; consider Lightweight mode.\n":"")+"Core features run without administrator access. CPU temperature permission is requested only if you click Allow access.";
+   }catch{diagnostics.Text=readinessSummary.Text="Some setup checks could not complete.";}
+   finally{checkAccess.Content="Run compatibility checks";checkAccess.IsEnabled=true;}
+  }
   checkAccess.Click+=async (_,_)=>await CheckAccess();
+  Option("autoCompatibility","Run setup checks automatically",compatibility);
   Option("adaptive","Album artwork colors",appearance);
   Option("glass","Adaptive gradient",appearance);
   Option("visualizer","Music visualizer",appearance);if(!prefs.ContainsKey("skiaExperimental"))prefs["skiaExperimental"]=false;Option("skiaExperimental","Experimental Skia graphics",appearance);
@@ -385,10 +416,24 @@ internal static class Program {
   gameTimer.Tick+=async (_,_)=>await ScanGame();
   window.Loaded+=async (_,_)=>await ScanGame();
   gameTimer.Start();window.Closed+=(_,_)=>gameTimer.Stop();
+  var setupTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(7)};
+  bool preflightDone=false,setupBusy=false;
+  setupTimer.Tick+=async (_,_)=>{
+   if(setupBusy)return;if(!Enabled("autoCompatibility")||manualSafeMode){setupTimer.Stop();return;}
+   setupBusy=true;try{
+    if(!preflightDone){preflightDone=true;await CheckAccess();}
+    if(!Enabled("resourceMonitor")||inventoryScanned){setupTimer.Stop();return;}
+    if(gameRunning){setupTimer.Interval=TimeSpan.FromSeconds(30);return;}
+    await ScanInventory();setupTimer.Stop();
+   }finally{setupBusy=false;}
+  };
+  window.Loaded+=(_,_)=>{if(Enabled("autoCompatibility")&&!manualSafeMode)setupTimer.Start();else readinessSummary.Text="Automatic setup checks disabled.";};
+  window.Closed+=(_,_)=>setupTimer.Stop();
+
   var downloadButton=new Button{Content="Download update",Visibility=Visibility.Collapsed};Round(downloadButton);downloadButton.Width=190;settingsPage.Children.Add(downloadButton);
-  string? readyPath=null;string? readyHash=null;
+  string? readyPath=null;string? readyHash=null;string? readyTarget=null;Version? readyVersion=null;Func<System.Threading.Tasks.Task<bool>>? stopSensorForUpdate=null;
   bool installing=false;
-  installButton.Click+=async (_,_)=>{if(installing)return;installing=true;try{if(readyPath==null||readyHash==null)return;using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var target=Environment.ProcessPath??throw new InvalidOperationException();var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}finally{installing=false;}};
+  installButton.Click+=async (_,_)=>{if(installing)return;installing=true;try{if(readyPath==null||readyHash==null||readyTarget==null||readyVersion==null)return;if(stopSensorForUpdate!=null&&!await stopSensorForUpdate()){updateStatus.Text="Waiting for CPU sensor helper to stop. Try again.";return;}using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var runningVersion=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version!;var selected=PermanentUpdateTarget.Select(Environment.ProcessPath!,runningVersion,installFolder);if(!string.Equals(selected.Path,readyTarget,StringComparison.OrdinalIgnoreCase)||!PermanentUpdateTarget.Eligible(readyVersion,runningVersion,selected.Version)){updateStatus.Text="Installation location or version changed. Check again.";readyPath=null;readyHash=null;readyTarget=null;readyVersion=null;installButton.Visibility=Visibility.Collapsed;return;}var target=readyTarget;var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}finally{installing=false;}};
   bool checkingUpdate=false;
   async System.Threading.Tasks.Task CheckUpdate(bool manualDownload=false){
    if(checkingUpdate||installing||readyPath!=null)return;if(Enabled("pauseGaming")&&await System.Threading.Tasks.Task.Run(GameRunning)){updateStatus.Text="Updates deferred while gaming.";return;}if(checkingUpdate||installing||readyPath!=null)return;checkingUpdate=true;updateButton.IsEnabled=false;updateStatus.Text="Checking signed beta releases…";
@@ -398,11 +443,12 @@ internal static class Program {
     using var http=new System.Net.Http.HttpClient{Timeout=TimeSpan.FromSeconds(20)};http.DefaultRequestHeaders.UserAgent.ParseAdd("EclipseIsland-Updater/8");
     using var releases=System.Text.Json.JsonDocument.Parse(await http.GetStringAsync("https://api.github.com/repos/xloloz/EclipseIsland/releases?per_page=100"));
     var current=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version??new Version(6,1,8,0);
+    var selectedTarget=PermanentUpdateTarget.Select(Environment.ProcessPath??throw new InvalidOperationException(),current,installFolder);
     Version? newest=null;string? downloadUrl=null,expectedHash=null;long expectedSize=0;
     foreach(var release in releases.RootElement.EnumerateArray()){
      if(release.GetProperty("draft").GetBoolean()||!release.GetProperty("prerelease").GetBoolean())continue;
      string tag=release.GetProperty("tag_name").GetString()??"";
-     if(!tag.StartsWith("standalone-beta-",StringComparison.Ordinal)||!Version.TryParse(tag.Substring("standalone-beta-".Length),out var version)||version<=current||(newest!=null&&version<=newest))continue;
+     if(!tag.StartsWith("standalone-beta-",StringComparison.Ordinal)||!Version.TryParse(tag.Substring("standalone-beta-".Length),out var version)||!PermanentUpdateTarget.Eligible(version,current,selectedTarget.Version)||(newest!=null&&version<=newest))continue;
      string url="https://github.com/xloloz/EclipseIsland/releases/download/"+tag+"/";
      var bytes=await http.GetByteArrayAsync(url+"manifest.json");var sig=Convert.FromBase64String(await http.GetStringAsync(url+"manifest.sig"));
      if(!rsa.VerifyData(bytes,sig,System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.RSASignaturePadding.Pkcs1))throw new InvalidOperationException("Invalid release signature");
@@ -410,13 +456,13 @@ internal static class Program {
      if(m.GetProperty("channel").GetString()!="standalone-beta"||m.GetProperty("version").GetString()!=version.ToString()||m.GetProperty("filename").GetString()!="EclipseIsland.exe"||m.GetProperty("size").GetInt64()<=0||!System.Text.RegularExpressions.Regex.IsMatch(m.GetProperty("sha256").GetString()??"","^[a-fA-F0-9]{64}$"))throw new InvalidOperationException("Invalid release manifest");
      newest=version;downloadUrl=url+"EclipseIsland.exe";expectedHash=m.GetProperty("sha256").GetString();expectedSize=m.GetProperty("size").GetInt64();
     }
-    if(newest==null){updateStatus.Text="No newer beta found.";return;}
+    if(newest==null){updateStatus.Text=selectedTarget.Permanent?"Permanent installation is up to date.":"No newer beta found.";return;}
     if(!manualDownload&&!Enabled("autoDownload")){updateStatus.Text="Signed update "+newest+" available";downloadButton.Visibility=Visibility.Visible;return;}
     downloadButton.Visibility=Visibility.Collapsed;
     if(expectedSize>500_000_000||downloadUrl==null||expectedHash==null)throw new InvalidOperationException("Invalid download");
-    var target=Environment.ProcessPath??throw new InvalidOperationException();
+    var target=selectedTarget.Path;
     var pending=target+".pending.exe";var partial=pending+".part";
-    installButton.Visibility=Visibility.Collapsed;readyPath=null;readyHash=null;
+    installButton.Visibility=Visibility.Collapsed;readyPath=null;readyHash=null;readyTarget=null;readyVersion=null;
     updateProgress.Visibility=Visibility.Visible;updateProgress.Value=0;
     updateStatus.Text="Downloading signed update "+newest;
 
@@ -429,8 +475,8 @@ internal static class Program {
      if(total!=expectedSize)throw new InvalidOperationException("Incomplete download");
     }
     using(var f=System.IO.File.OpenRead(partial)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),expectedHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Hash mismatch");}
-    System.IO.File.Move(partial,pending,true);readyPath=pending;readyHash=expectedHash;
-    updateStatus.Text="Verified update "+newest+" ready";installButton.Visibility=Visibility.Visible;
+    System.IO.File.Move(partial,pending,true);readyPath=pending;readyHash=expectedHash;readyTarget=target;readyVersion=newest;
+    updateStatus.Text="Verified update "+newest+" ready for "+(selectedTarget.Permanent?"permanent":"running")+" installation";installButton.Visibility=Visibility.Visible;
    }catch(Exception){updateStatus.Text="Update check unavailable or verification failed.";}finally{checkingUpdate=false;updateButton.IsEnabled=true;}
   }
   updateButton.Click+=async (_,_)=>await CheckUpdate();downloadButton.Click+=async (_,_)=>await CheckUpdate(true);
@@ -462,8 +508,7 @@ internal static class Program {
   exportSettings.Click+=(_,_)=>{try{var backup=prefPath+".backup";System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(backup,System.Text.Json.JsonSerializer.Serialize(prefs));recoveryStatus.Text="Preferences backed up locally.";}catch{recoveryStatus.Text="Backup failed.";}};
   var openSettings=new Button{Content="Open settings folder",Width=170,Margin=new Thickness(0,4,0,4)};Round(openSettings);recovery.Children.Add(openSettings);
   openSettings.Click+=(_,_)=>{try{var folder=System.IO.Path.GetDirectoryName(prefPath)!;System.IO.Directory.CreateDirectory(folder);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder){UseShellExecute=true});}catch{recoveryStatus.Text="Could not open folder.";}};
-  var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(actions);
-  var installFolder=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"App");
+  var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(readinessSummary);generalSection.Children.Add(actions);
   var installInfo=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Text="Permanent installation: "+installFolder};generalSection.Children.Add(installInfo);
   var migrateButton=new Button{Content="Install to permanent folder",Width=240,Margin=new Thickness(0,4,0,4)};Round(migrateButton);generalSection.Children.Add(migrateButton);
   migrateButton.Click+=(_,_)=>{try{
@@ -698,28 +743,54 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   var gamingLoad=gamingPage["CPU LOAD"];var gamingFps=gamingPage["PRESENT FPS"];var gamingCpu=gamingPage["CPU TEMP"];var gamingGpu=gamingPage["GPU TEMP"];
   var gpuLoadCard=gamingPage["GPU ENGINE"];var vramCard=gamingPage["VRAM USED"];var sharedGpuCard=gamingPage["SHARED GPU RAM"];
   gamingFps.Text="Waiting…";
-  bool gamingSensorBusy=false,temperatureSetup=false;DateTime nextGamingSensor=DateTime.MinValue;
+  using var cpuAccess=new SensorAccessSession();
+  stopSensorForUpdate=()=>cpuAccess.StopAndWaitAsync();
+  bool mainElevated=SensorAccessSession.IsElevated();
+  bool gamingSensorBusy=false,temperatureSetup=false,temperaturePermission=false;DateTime nextGamingSensor=DateTime.MinValue;
+  var lastCpu=TemperatureSensorEngine.Waiting();var lastGpu=TemperatureSensorEngine.Waiting();
+  bool TemperatureEnabled()=>gamingSensors.IsChecked==true&&!manualSafeMode&&Enabled("resourceMonitor");
+  bool CanReadTemperature()=>gamingPage.IsVisible&&TemperatureEnabled();
   void ShowTemperatures(TemperatureSensorEngine.Reading cpu,TemperatureSensorEngine.Reading gpu){
-   gamingCpu.Text=cpu.Display;gamingGpu.Text=gpu.Display;gamingCpu.ToolTip=cpu.Detail+(cpu.DriverSetup?" Click this reading for setup.":"");gamingGpu.ToolTip=gpu.Detail;
-   temperatureSetup=cpu.DriverSetup;gamingCpu.Cursor=temperatureSetup?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;gamingCpu.TextDecorations=temperatureSetup?TextDecorations.Underline:null;
+   lastCpu=cpu;lastGpu=gpu;temperatureSetup=cpu.DriverSetup;
+   temperaturePermission=!mainElevated&&!temperatureSetup&&!cpuAccess.Connected&&!cpuAccess.Starting&&cpu.Celsius==null&&cpu.Display is ("No reading" or "Access denied" or "Unavailable");
+   gamingCpu.Text=temperaturePermission?"Allow access":cpu.Display;gamingGpu.Text=gpu.Display;
+   gamingCpu.ToolTip=cpu.Detail+(temperatureSetup?" Click this reading for setup.":temperaturePermission?" Click to request Windows permission for the read-only CPU sensor helper. "+cpuAccess.Status:"");gamingGpu.ToolTip=gpu.Detail;
+   gamingCpu.Cursor=temperatureSetup||temperaturePermission?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;gamingCpu.TextDecorations=temperatureSetup||temperaturePermission?TextDecorations.Underline:null;
   }
-  gamingCpu.MouseLeftButtonUp+=(_,_)=>{if(!temperatureSetup)return;if(System.Windows.MessageBox.Show("CPU temperature needs the official signed PawnIO hardware-access driver. This opens its official site; Eclipse never installs a driver automatically. Choose the signed official edition, keep Windows security enabled, and restart Eclipse after setup. Continue?","CPU temperature setup",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes){try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(TemperatureSensorEngine.DriverUrl){UseShellExecute=true});}catch{gamingCpu.ToolTip="Open "+TemperatureSensorEngine.DriverUrl+" in your browser.";}}};
+  gamingCpu.MouseLeftButtonUp+=async (_,_)=>{
+   if(temperatureSetup){if(System.Windows.MessageBox.Show("CPU temperature needs the official signed PawnIO hardware-access driver. This opens its official site; Eclipse never installs a driver automatically. Choose the signed official edition, keep Windows security enabled, and restart Eclipse after setup. Continue?","CPU temperature setup",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes){try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(TemperatureSensorEngine.DriverUrl){UseShellExecute=true});}catch{gamingCpu.ToolTip="Open "+TemperatureSensorEngine.DriverUrl+" in your browser.";}}return;}
+   if(!temperaturePermission||!CanReadTemperature()||cpuAccess.Starting)return;
+   temperaturePermission=false;gamingCpu.Text="Connecting…";gamingCpu.ToolTip="Approve the Windows prompt for the CPU temperature helper only.";
+   bool connected=await cpuAccess.StartAsync();
+   if(!TemperatureEnabled()){cpuAccess.Stop();return;}
+   if(connected){nextGamingSensor=DateTime.MinValue;RefreshGamingSensors();}
+   else ShowTemperatures(lastCpu,lastGpu);
+  };
   var temperatureHelp=new Button{Content="CPU temperature driver help",Width=220,Margin=new Thickness(0,4,0,4)};Round(temperatureHelp);hardware.Children.Add(temperatureHelp);
-  hardware.Children.Add(new TextBlock{Text="Temperature readings use LibreHardwareMonitor 0.9.6 (MPL-2.0). A signed PawnIO driver may be needed for CPU sensors; no separate monitoring app is required. No driver is installed or security settings changed automatically.",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap});
+  hardware.Children.Add(new TextBlock{Text="Temperature readings use LibreHardwareMonitor 0.9.6 (MPL-2.0). A signed PawnIO driver may be needed. When CPU readings fail, click Allow access on the Gaming card to approve a temporary read-only CPU helper. No driver or Windows security setting is changed automatically.",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap});
   temperatureHelp.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(TemperatureSensorEngine.DriverUrl){UseShellExecute=true});}catch{temperatureHelp.ToolTip=TemperatureSensorEngine.DriverUrl;}};
-  bool CanReadTemperature()=>gamingPage.IsVisible&&gamingSensors.IsChecked==true&&!manualSafeMode&&Enabled("resourceMonitor");
   async void RefreshGamingSensors(){
    if(!gamingPage.IsVisible)return;
    if(gamingSensors.IsChecked!=true){ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());return;}
-   if(manualSafeMode||!Enabled("resourceMonitor")){ShowTemperatures(TemperatureSensorEngine.Paused(),TemperatureSensorEngine.Paused());nextGamingSensor=DateTime.MinValue;return;}
-   if(gamingSensorBusy||DateTime.UtcNow<nextGamingSensor)return;gamingSensorBusy=true;nextGamingSensor=DateTime.UtcNow.AddSeconds(30);
+   if(!TemperatureEnabled()){ShowTemperatures(TemperatureSensorEngine.Paused(),TemperatureSensorEngine.Paused());nextGamingSensor=DateTime.MinValue;return;}
+   if(gamingSensorBusy||cpuAccess.Starting||DateTime.UtcNow<nextGamingSensor)return;gamingSensorBusy=true;nextGamingSensor=DateTime.UtcNow.AddSeconds(30);
    if(gamingCpu.Text=="Off"||gamingCpu.Text=="Paused"||gamingCpu.Text=="—")ShowTemperatures(TemperatureSensorEngine.Waiting(),TemperatureSensorEngine.Waiting());
-   try{var snapshot=await System.Threading.Tasks.Task.Run(TemperatureSensorEngine.Read);if(CanReadTemperature())ShowTemperatures(snapshot.Cpu,snapshot.Gpu);}
-   catch{if(CanReadTemperature()){var unavailable=TemperatureSensorEngine.Unavailable();ShowTemperatures(unavailable.Cpu,unavailable.Gpu);}}
+   try{
+    TemperatureSensorEngine.Snapshot snapshot;
+    if(cpuAccess.Connected){
+     var localTask=System.Threading.Tasks.Task.Run(TemperatureSensorEngine.Read);
+     var cpu=await cpuAccess.ReadAsync();var local=await localTask;
+     snapshot=new(cpu??local.Cpu,local.Gpu);
+    }else snapshot=await System.Threading.Tasks.Task.Run(TemperatureSensorEngine.Read);
+    if(CanReadTemperature())ShowTemperatures(snapshot.Cpu,snapshot.Gpu);
+   }catch{if(CanReadTemperature()){var unavailable=TemperatureSensorEngine.Unavailable();ShowTemperatures(unavailable.Cpu,unavailable.Gpu);}}
    finally{gamingSensorBusy=false;}
   }
-  gamingPage.BindTemperaturePreference(prefs,SavePrefs,enabled=>{nextGamingSensor=DateTime.MinValue;if(enabled)RefreshGamingSensors();else ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());});
+  gamingPage.BindTemperaturePreference(prefs,SavePrefs,enabled=>{nextGamingSensor=DateTime.MinValue;if(enabled)RefreshGamingSensors();else{cpuAccess.Stop();ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());}});
   if(gamingSensors.IsChecked!=true)ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());
+  var sensorGuard=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+  sensorGuard.Tick+=(_,_)=>{if(!TemperatureEnabled()&&(cpuAccess.Connected||cpuAccess.Starting))cpuAccess.Stop();};
+  sensorGuard.Start();window.Closed+=(_,_)=>{sensorGuard.Stop();cpuAccess.Stop();};
   using var nativeFrames=new NativeFrameCapture();
   void RefreshNativeFps(){
    bool allowed=gamingPage.IsVisible&&!manualSafeMode&&Enabled("resourceMonitor")&&Enabled("nativeFps");

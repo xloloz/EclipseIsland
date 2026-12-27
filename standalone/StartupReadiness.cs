@@ -1,0 +1,35 @@
+using System;
+using System.Collections.Generic;
+
+internal static class StartupReadiness
+{
+    internal static bool ApplyDefaults(Dictionary<string, bool> prefs, bool firstRun)
+    {
+        bool changed = false;
+        void Default(string key, bool value) { if (prefs.TryAdd(key, value)) changed = true; }
+        foreach (var key in new[] { "autoCheck", "autoDownload", "autoInstall", "instantInstall", "pauseGaming",
+            "resourceMonitor", "nativeFps", "smartPerformance", "batterySaver", "gamingReduction", "smartStability", "autoCompatibility" })
+            Default(key, true);
+        // Temperature scans only occur in the Gaming tab. Existing explicit choices are respected.
+        if (firstRun) Default("gamingLiveTemperature", true);
+        foreach (var key in new[] { "remoteDiagnostics", "autoCity", "autoWeather", "skiaExperimental" })
+            Default(key, false);
+        return changed;
+    }
+
+    internal static string SelfTest()
+    {
+        var prefs = new Dictionary<string, bool>();
+        if (!ApplyDefaults(prefs, true) || !prefs["gamingLiveTemperature"] || !prefs["nativeFps"] ||
+            !prefs["smartPerformance"] || !prefs["autoCompatibility"] || prefs["remoteDiagnostics"] || prefs["autoCity"])
+            throw new InvalidOperationException("Fresh defaults failed.");
+        prefs["gamingLiveTemperature"] = false; prefs["autoCheck"] = false; prefs["resourceMonitor"] = false;
+        ApplyDefaults(prefs, false);
+        if (prefs["gamingLiveTemperature"] || prefs["autoCheck"] || prefs["resourceMonitor"])
+            throw new InvalidOperationException("Existing settings changed.");
+        var existing = new Dictionary<string, bool>();
+        ApplyDefaults(existing, false);
+        if (existing.ContainsKey("gamingLiveTemperature")) throw new InvalidOperationException("Existing unset temperature preference was changed.");
+        return "Fresh-install safe defaults and existing preference preservation passed.";
+    }
+}

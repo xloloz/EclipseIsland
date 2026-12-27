@@ -66,14 +66,19 @@ internal static class TemperatureSensorEngine
             $"{(driver == null ? "Driver installation could not be verified" : "PawnIO " + driver + " detected")}. No usable CPU temperature returned. Restart Eclipse after a driver install. If it persists, check Windows security/event logs for blocked hardware access; do not override security blocks.");
     }
 
-    internal static Snapshot Read()
+    internal static Snapshot Read() => ReadCore(true);
+    internal static Reading ReadCpuOnly() => ReadCore(false).Cpu;
+    internal static Reading ReadGpuOnly() => ReadCore(true, false).Gpu;
+    internal static string DriverReadiness() { try { return PawnIo.Version is Version v ? $"PawnIO {v} detected; CPU access checked in Gaming." : "PawnIO not detected; optional CPU temperature setup may be needed."; } catch { return "CPU driver registration could not be checked."; } }
+
+    private static Snapshot ReadCore(bool includeGpu, bool includeCpu = true)
     {
         Version? version = null;
         bool versionKnown = false;
         try { version = PawnIo.Version; versionKnown = true; }
         catch { /* Report unknown installation, not falsely missing. */ }
 
-        bool cpuEnabled = !versionKnown || (version != null && version >= MinimumDriver);
+        bool cpuEnabled = includeCpu && (!versionKnown || (version != null && version >= MinimumDriver));
         var cpu = MissingCpu(version, versionKnown, false, false);
         var gpu = new Reading(null, "No reading", "No usable GPU core temperature returned.");
         bool cpuDenied = false, cpuFailed = false;
@@ -81,7 +86,7 @@ internal static class TemperatureSensorEngine
 
         void Scan(bool includeCpu)
         {
-            var computer = new Computer { IsCpuEnabled = includeCpu, IsGpuEnabled = true };
+            var computer = new Computer { IsCpuEnabled = includeCpu, IsGpuEnabled = includeGpu };
             try
             {
                 computer.Open();
@@ -121,7 +126,7 @@ internal static class TemperatureSensorEngine
 
         Scan(cpuEnabled);
         // CPU initialization must not suppress otherwise working GPU telemetry.
-        if (openFailed && cpuEnabled && gpu.Celsius == null) Scan(false);
+        if (includeGpu && openFailed && cpuEnabled && gpu.Celsius == null) Scan(false);
         if (cpu.Celsius == null) cpu = MissingCpu(version, versionKnown, cpuDenied, cpuFailed);
         if (gpu.Celsius == null && gpuFailed) gpu = new(null, "Unavailable", "GPU core sensor query failed.");
         return new(cpu, gpu);
