@@ -96,7 +96,15 @@ internal static class Program {
   var header=new DockPanel{Margin=new Thickness(0,0,0,20)};
   var close=new TextBlock{Text="×",FontSize=23,Foreground=Brushes.Silver,Cursor=System.Windows.Input.Cursors.Hand};DockPanel.SetDock(close,Dock.Right);header.Children.Add(close);close.MouseLeftButtonUp+=(_,_)=>gate.Close();
   header.Children.Add(new TextBlock{Text="E C L I P S E   /   I S L A N D",FontSize=11,Foreground=new SolidColorBrush(Color.FromRgb(180,169,242)),VerticalAlignment=VerticalAlignment.Center});body.Children.Add(header);
-  header.MouseLeftButtonDown+=(_,e)=>{if(e.OriginalSource!=close)try{gate.DragMove();}catch{}};
+  shell.Background= new LinearGradientBrush(Color.FromRgb(35,30,52),Color.FromRgb(14,15,21),90);
+  gate.PreviewMouseLeftButtonDown+=(_,e)=>{
+   var node=e.OriginalSource as DependencyObject;
+   while(node!=null){
+    if(node==close||node is Button||node is PasswordBox)return;
+    node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
+   }
+   try{gate.DragMove();}catch(InvalidOperationException){}
+  };
   var emblem=new Grid{Width=54,Height=54,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,0,0,14)};
   emblem.Children.Add(new System.Windows.Shapes.Ellipse{Fill=new SolidColorBrush(Color.FromRgb(128,106,231))});
   emblem.Children.Add(new System.Windows.Shapes.Ellipse{Fill=new SolidColorBrush(Color.FromRgb(30,26,45)),Width=43,Height=43,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top});body.Children.Add(emblem);
