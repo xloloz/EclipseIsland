@@ -10,7 +10,8 @@ internal static class Program {
  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
  [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct LastInput { public uint size,tick; }
  static bool Idle(){var i=new LastInput{size=8};return GetLastInputInfo(ref i)&&unchecked((uint)Environment.TickCount-i.tick)>=300000;}
- static string? DetectGame(){var names=new[]{"VRChat","GTA5","GTA5_Enhanced","GTA6","FortniteClient-Win64-Shipping","r5apex","cs2","valorant-win64-shipping","Minecraft.Windows","eldenring","cod","Overwatch","RocketLeague","RobloxPlayerBeta","Cyberpunk2077","RDR2","Starfield","RainbowSix","Destiny2","Marvel-Win64-Shipping","helldivers2"};var processes=System.Diagnostics.Process.GetProcesses();try{foreach(var p in processes){try{if(Array.Exists(names,n=>string.Equals(n,p.ProcessName,StringComparison.OrdinalIgnoreCase)))return p.ProcessName;}catch{}}return null;}finally{foreach(var p in processes)p.Dispose();}}
+ private sealed record GameTarget(string Name,int Pid);
+ static GameTarget? DetectGame(){var names=new[]{"VRChat","GTA5","GTA5_Enhanced","GTA6","FortniteClient-Win64-Shipping","r5apex","cs2","valorant-win64-shipping","Minecraft.Windows","eldenring","cod","Overwatch","RocketLeague","RobloxPlayerBeta","Cyberpunk2077","RDR2","Starfield","RainbowSix","Destiny2","Marvel-Win64-Shipping","helldivers2"};var processes=System.Diagnostics.Process.GetProcesses();try{foreach(var p in processes){try{if(Array.Exists(names,n=>string.Equals(n,p.ProcessName,StringComparison.OrdinalIgnoreCase)))return new GameTarget(p.ProcessName,p.Id);}catch{}}return null;}finally{foreach(var p in processes)p.Dispose();}}
  static bool GameRunning()=>DetectGame()!=null;
  static void Media(byte key) { keybd_event(key,0,0,UIntPtr.Zero); keybd_event(key,0,2,UIntPtr.Zero); }
  static void ApplyUpdate(string target,string parent){
@@ -165,9 +166,10 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
+  if(args.Length==2&&args[0]=="--frame-capture-test"){System.IO.File.WriteAllText(args[1],NativeFrameCapture.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--component-sensor-test"){System.IO.File.WriteAllText(args[1],ComponentSensorEngine.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
-  if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();ComponentSensorEngine.SelfTest();var sensorFirst=EclipseSensorEngine.Read();System.Threading.Thread.Sleep(1200);var second=EclipseSensorEngine.Read();if(sensorFirst.FreeRamGb is not double free||free<=0||second.RamPercent is not double ram||ram<0||ram>100||second.CpuPercent is not double cpu||cpu<0||cpu>100)throw new InvalidOperationException("Native sensor smoke test failed");return;}
+  if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();ComponentSensorEngine.SelfTest();NativeFrameCapture.SelfTest();var sensorFirst=EclipseSensorEngine.Read();System.Threading.Thread.Sleep(1200);var second=EclipseSensorEngine.Read();if(sensorFirst.FreeRamGb is not double free||free<=0||second.RamPercent is not double ram||ram<0||ram>100||second.CpuPercent is not double cpu||cpu<0||cpu>100)throw new InvalidOperationException("Native sensor smoke test failed");return;}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   int startupDelay=10;try{using var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\EclipseIsland");startupDelay=Math.Clamp((int)(k?.GetValue("StartupDelay")??10),0,60);}catch{}
@@ -373,10 +375,13 @@ internal static class Program {
   if(!prefs.ContainsKey("instantInstall"))prefs["instantInstall"]=true;
   Option("instantInstall","Install as soon as verified (unless gaming)");
   Option("pauseGaming","Defer updates while gaming");
-  bool gameRunning=false,gameScanBusy=false;string? detectedGame=null;
+  bool gameRunning=false,gameScanBusy=false;GameTarget? detectedGame=null;Action? gameCaptureChanged=null;
+  string GameDisplayName(GameTarget target)=>target.Name.Equals("RocketLeague",StringComparison.OrdinalIgnoreCase)?"Rocket League":target.Name;
   var gameStatus=new TextBlock{Foreground=Brushes.Silver,Text="Game detection starting…",Margin=new Thickness(0,6,0,6)};
   var gameTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
-  gameTimer.Tick+=async (_,_)=>{if(gameScanBusy)return;gameScanBusy=true;try{detectedGame=await System.Threading.Tasks.Task.Run(DetectGame);gameRunning=detectedGame!=null;gameStatus.Text=gameRunning?"Game detected: "+detectedGame:"No supported game detected";refreshBudget?.Invoke();}catch{detectedGame=null;gameRunning=true;gameStatus.Text="Game detection unavailable";refreshBudget?.Invoke();}finally{gameScanBusy=false;}};
+  async System.Threading.Tasks.Task ScanGame(){if(gameScanBusy)return;gameScanBusy=true;try{detectedGame=await System.Threading.Tasks.Task.Run(DetectGame);gameRunning=detectedGame!=null;gameStatus.Text=detectedGame is GameTarget game?"Game detected: "+GameDisplayName(game):"No supported game detected";refreshBudget?.Invoke();}catch{detectedGame=null;gameRunning=true;gameStatus.Text="Game detection unavailable";refreshBudget?.Invoke();}finally{gameScanBusy=false;gameCaptureChanged?.Invoke();}}
+  gameTimer.Tick+=async (_,_)=>await ScanGame();
+  window.Loaded+=async (_,_)=>await ScanGame();
   gameTimer.Start();window.Closed+=(_,_)=>gameTimer.Stop();
   var downloadButton=new Button{Content="Download update",Visibility=Visibility.Collapsed};Round(downloadButton);downloadButton.Width=190;settingsPage.Children.Add(downloadButton);
   string? readyPath=null;string? readyHash=null;
@@ -446,7 +451,7 @@ internal static class Program {
   intelligence.Children.Add(new TextBlock{Text="Online AI provider integration is not enabled in this build.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
   var modules=new StackPanel();var automation=new StackPanel();var recovery=new StackPanel();
   modules.Children.Add(new TextBlock{Text="Optional visual and monitoring features",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
-  Option("visualizer","Music visualizer",modules);Option("resourceMonitor","Resource monitoring",modules);
+  Option("visualizer","Music visualizer",modules);Option("resourceMonitor","Resource monitoring",modules);Option("nativeFps","Automatic DirectX FPS capture",modules);
   automation.Children.Add(new TextBlock{Text="Automatic behavior on this PC",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
   Option("gamingReduction","Reduce activity while gaming",automation);Option("batterySaver","Reduce activity on battery",automation);Option("smartStability","Automatic stutter protection",automation);
   var stabilityStatus=new TextBlock{Text="Stability: normal",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};automation.Children.Add(stabilityStatus);
@@ -689,17 +694,34 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   gamingPage.Children.Add(new TextBlock{Text="G A M I N G   /   L I V E",Foreground=Brushes.Silver,FontSize=11});
   var gamingState=new TextBlock{FontSize=21,Foreground=Brushes.White,Margin=new Thickness(0,5,0,8)};gamingPage.Children.Add(gamingState);
   var gamingCards=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};
-  TextBlock GamingCard(string label){var body=new StackPanel();body.Children.Add(new TextBlock{Text=label,Foreground=Brushes.Silver,FontSize=11});var value=new TextBlock{Foreground=Brushes.White,FontSize=17,TextWrapping=TextWrapping.Wrap};body.Children.Add(value);gamingCards.Children.Add(new Border{Background=new SolidColorBrush(Color.FromArgb(190,30,30,39)),CornerRadius=new CornerRadius(14),Padding=new Thickness(12),Margin=new Thickness(3),Child=body});return value;}
-  var gamingRam=GamingCard("FREE RAM");var gamingUsed=GamingCard("RAM LOAD");var gamingMode=GamingCard("PROFILE");var gamingLoad=GamingCard("CPU LOAD");var gamingFps=GamingCard("FPS");gamingFps.Text="—";var gamingCpu=GamingCard("CPU TEMP");gamingCpu.Text="—";var gamingGpu=GamingCard("GPU TEMP");gamingGpu.Text="—";var gpuLoadCard=GamingCard("GPU PEAK ENGINE");var vramCard=GamingCard("VRAM USED / ALL");var sharedGpuCard=GamingCard("SHARED GPU RAM");gpuLoadCard.Text=vramCard.Text=sharedGpuCard.Text="—";gamingPage.Children.Add(gamingCards);
-  gamingPage.Children.Add(new TextBlock{Text="Live sensors and frame capture available in Control Center → Performance.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(4,8,4,0)});
+  TextBlock GamingCard(string label){var body=new StackPanel();body.Children.Add(new TextBlock{Text=label,Foreground=Brushes.Silver,FontSize=11});var value=new TextBlock{Foreground=Brushes.White,FontSize=17,TextWrapping=TextWrapping.Wrap};body.Children.Add(value);gamingCards.Children.Add(new Border{Background=new SolidColorBrush(Color.FromArgb(190,30,30,39)),CornerRadius=new CornerRadius(14),Padding=new Thickness(9),Margin=new Thickness(2),Child=body});return value;}
+  var gamingRam=GamingCard("FREE RAM");var gamingUsed=GamingCard("RAM LOAD");var gamingMode=GamingCard("PROFILE");var gamingLoad=GamingCard("CPU LOAD");var gamingFps=GamingCard("PRESENT FPS");gamingFps.Text="Waiting…";var gamingCpu=GamingCard("CPU TEMP");gamingCpu.Text="—";var gamingGpu=GamingCard("GPU TEMP");gamingGpu.Text="—";var gpuLoadCard=GamingCard("GPU PEAK ENGINE");var vramCard=GamingCard("VRAM USED / ALL");var sharedGpuCard=GamingCard("SHARED GPU RAM");gpuLoadCard.Text=vramCard.Text=sharedGpuCard.Text="—";gamingPage.Children.Add(gamingCards);
+  gamingPage.Children.Add(new TextBlock{Text="DirectX FPS · More sensors in Control Center",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(4,8,4,0)});
   var gamingSensors=new CheckBox{Content="Enable live temperature sensors",Foreground=Brushes.Silver,Margin=new Thickness(4,3,0,0)};gamingPage.Children.Add(gamingSensors);bool gamingSensorBusy=false;DateTime nextGamingSensor=DateTime.MinValue;
   async void RefreshGamingSensors(){if(!gamingPage.IsVisible||gamingSensors.IsChecked!=true||manualSafeMode||gamingSensorBusy||DateTime.UtcNow<nextGamingSensor)return;gamingSensorBusy=true;nextGamingSensor=DateTime.UtcNow.AddSeconds(30);try{var readings=await System.Threading.Tasks.Task.Run(()=>{var computer=new LibreHardwareMonitor.Hardware.Computer{IsCpuEnabled=true,IsGpuEnabled=true};float? cpu=null,gpu=null;try{computer.Open();foreach(var hw in computer.Hardware){hw.Update();foreach(var s in hw.Sensors){if(s.SensorType!=LibreHardwareMonitor.Hardware.SensorType.Temperature||s.Value is not float v||!float.IsFinite(v)||v<=0||v>125)continue;if(hw.HardwareType==LibreHardwareMonitor.Hardware.HardwareType.Cpu&&(s.Name.Contains("Package",StringComparison.OrdinalIgnoreCase)||s.Name.Contains("Tctl/Tdie",StringComparison.OrdinalIgnoreCase)))cpu=cpu.HasValue?Math.Max(cpu.Value,v):v;if(hw.HardwareType.ToString().StartsWith("Gpu",StringComparison.Ordinal)&&s.Name.Equals("GPU Core",StringComparison.OrdinalIgnoreCase))gpu=gpu.HasValue?Math.Max(gpu.Value,v):v;}}return(cpu,gpu);}finally{computer.Close();}});if(gamingPage.IsVisible&&gamingSensors.IsChecked==true&&!manualSafeMode){gamingCpu.Text=readings.cpu is float ct?$"{ct:0} °C":"—";gamingGpu.Text=readings.gpu is float gt?$"{gt:0} °C":"—";}}catch{gamingCpu.Text=gamingGpu.Text="—";}finally{gamingSensorBusy=false;}}
   gamingSensors.Checked+=(_,_)=>{nextGamingSensor=DateTime.MinValue;RefreshGamingSensors();};gamingSensors.Unchecked+=(_,_)=>{gamingCpu.Text=gamingGpu.Text="—";};
-  var gamingRefresh=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
-  void RefreshGaming(){if(!gamingPage.IsVisible)return;gamingState.Text=detectedGame!=null?detectedGame:gameRunning?"Detection unavailable":"Ready to play";gamingMode.Text=Enabled("gamingReduction")&&gameRunning?"Reduced load":"Normal";try{var mem=EclipseSensorEngine.Read();gamingRam.Text=mem.FreeRamGb is double free?$"{free:0.0} GB":"—";gamingUsed.Text=mem.RamPercent is double ram?$"{ram:0}%":"—";gamingLoad.Text=mem.CpuPercent is double cpu?$"{cpu:0}%":"—";}catch{gamingRam.Text="Unavailable";}}
+  using var nativeFrames=new NativeFrameCapture();
+  void RefreshNativeFps(){
+   bool allowed=gamingPage.IsVisible&&!manualSafeMode&&Enabled("resourceMonitor")&&Enabled("nativeFps");
+   nativeFrames.SetTarget(allowed?detectedGame?.Pid:null);
+   if(!gamingPage.IsVisible)return;
+   if(!allowed){gamingFps.Text="Paused";gamingFps.ToolTip="DirectX FPS capture is paused by resource monitoring, safe mode or your FPS setting.";return;}
+   if(detectedGame==null){gamingFps.Text="No game";gamingFps.ToolTip="Launch a supported DirectX game to capture presented frame submissions.";return;}
+   var frame=nativeFrames.Read();
+   if(frame.Fps is double fps&&frame.FrameMs is double ms){
+    gamingFps.Text=$"{fps:0}";gamingFps.ToolTip=$"DirectX presented FPS · {ms:0.00} ms between successful frame submissions. Not display-refresh FPS.";return;
+   }
+   gamingFps.Text=frame.Status switch{"ETW access denied"=>"Access denied","No DirectX frames"=>"No frames","Frame capture unavailable"=>"Unavailable","Trace ended"=>"Unavailable",_=>"Waiting…"};
+   gamingFps.ToolTip=frame.Status=="ETW access denied"?"Windows denied event tracing. Restart Eclipse with Run as administrator for a test if you trust the installed app. Eclipse never elevates itself or changes permissions.":frame.Status+" · DirectX capture only; other rendering paths may not emit supported events.";
+  }
+  gameCaptureChanged=RefreshNativeFps;
+  var gamingRefresh=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+  void RefreshGaming(){if(!gamingPage.IsVisible)return;gamingState.Text=detectedGame is GameTarget target?GameDisplayName(target):gameRunning?"Detection unavailable":"Ready to play";gamingMode.Text=Enabled("gamingReduction")&&gameRunning?"Reduced load":"Normal";try{var mem=EclipseSensorEngine.Read();gamingRam.Text=mem.FreeRamGb is double free?$"{free:0.0} GB":"—";gamingUsed.Text=mem.RamPercent is double ram?$"{ram:0}%":"—";gamingLoad.Text=mem.CpuPercent is double cpu?$"{cpu:0}%":"—";}catch{gamingRam.Text="Unavailable";}}
   bool gpuCounterBusy=false;DateTime nextGpuCounter=DateTime.MinValue;
   async void RefreshGpuCounters(){if(!gamingPage.IsVisible||manualSafeMode||gpuCounterBusy||DateTime.UtcNow<nextGpuCounter)return;gpuCounterBusy=true;nextGpuCounter=DateTime.UtcNow.AddSeconds(10);try{var reading=await System.Threading.Tasks.Task.Run(GpuInventorySensors.Read);if(gamingPage.IsVisible&&!manualSafeMode){gpuLoadCard.Text=reading.BusiestEnginePercent is double load?$"{load:0}%":"—";vramCard.Text=reading.DedicatedGb is double gb?$"{gb:0.0} GB":"—";sharedGpuCard.Text=reading.SharedGb is double shared?$"{shared:0.0} GB":"—";}}catch{gpuLoadCard.Text=vramCard.Text=sharedGpuCard.Text="—";}finally{gpuCounterBusy=false;}}
-  gamingRefresh.Tick+=(_,_)=>{RefreshGaming();RefreshGamingSensors();RefreshGpuCounters();};gamingPage.IsVisibleChanged+=(_,_)=>{if(gamingPage.IsVisible){RefreshGaming();gamingRefresh.Start();}else gamingRefresh.Stop();};window.Closed+=(_,_)=>gamingRefresh.Stop();
+  gamingRefresh.Tick+=(_,_)=>{RefreshGaming();RefreshGamingSensors();RefreshGpuCounters();RefreshNativeFps();};
+  gamingPage.IsVisibleChanged+=(_,_)=>{if(gamingPage.IsVisible){RefreshGaming();RefreshGpuCounters();RefreshGamingSensors();RefreshNativeFps();gamingRefresh.Start();if(detectedGame==null)_=ScanGame();}else{gamingRefresh.Stop();nativeFrames.SetTarget(null);}};
+  window.Closed+=(_,_)=>{gamingRefresh.Stop();nativeFrames.Dispose();};
   int selectedTab=0;Action<int>? resizeTab=null;
   var tabButtons=new Button[4];
   void SelectTab(int index){

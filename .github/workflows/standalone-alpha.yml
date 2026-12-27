@@ -48,6 +48,15 @@ jobs:
           if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Component sensor test timed out' }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Component sensor test failed, exit $($p.ExitCode)" }
           Get-Content $report
+      - name: Test native DXGI frame-capture transport
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-frame-test.txt'
+          Remove-Item $report -ErrorAction SilentlyContinue
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--frame-capture-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(45000)) { $p.Kill(); throw 'Native frame capture test timed out' }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Native frame capture test failed, exit $($p.ExitCode)" }
+          Get-Content $report
       - name: Include optional Spotify bridge setup
         shell: pwsh
         run: Copy-Item standalone/spicetify alpha-output/spicetify -Recurse
@@ -57,13 +66,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.21 component sensors'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.22 native DirectX FPS capture'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.21'
+      BETA_VERSION: '6.1.8.22'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -99,5 +108,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Standalone beta for hardware testing. Adds per-logical-CPU usage, physical disk activity and transfer rates, per-GPU counters, and shared cached readings. Windows build, smoke tests and live-counter integration checks must pass before publishing. Vendor-specific sensors and real-PC compatibility still require testing. Not a stable release."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Standalone beta for hardware testing. Adds independent, process-filtered Windows ETW capture of successful DirectX present submissions in the Gaming tab. No NVIDIA overlay, PresentMon executable, HWiNFO or MSI Afterburner required for this path. Stops when the Gaming tab is closed, no supported game is detected, or monitoring is disabled. May require Windows trace permissions; some rendering paths are unsupported. Presented FPS is not display scanout FPS. Windows build and trace transport tests must pass; real game testing remains necessary. Not a stable release."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }

@@ -6,7 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>EclipseIsland</AssemblyName>
     <Nullable>enable</Nullable>
-    <Version>6.1.8.21</Version>
+    <Version>6.1.8.22</Version>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="NAudio" Version="2.2.1" /></ItemGroup>
   <ItemGroup Condition="Exists('UpdatePublicKey.xml')"><EmbeddedResource Include="UpdatePublicKey.xml" LogicalName="Eclipse.UpdatePublicKey.xml" /></ItemGroup>
@@ -14,4 +14,5 @@
   <ItemGroup><PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" /></ItemGroup>
   <ItemGroup><PackageReference Include="LibreHardwareMonitorLib" Version="0.9.4" /></ItemGroup>
   <ItemGroup><PackageReference Include="System.Management" Version="9.0.0" /></ItemGroup>
+  <ItemGroup><PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" /></ItemGroup>
 </Project>
