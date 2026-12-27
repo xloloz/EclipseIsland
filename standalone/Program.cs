@@ -299,7 +299,7 @@ internal static class Program {
   try{prefs=System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string,bool>>(System.IO.File.ReadAllText(prefPath))??prefs;}catch{}
   foreach(var key in new[]{"autoCheck","autoDownload","autoInstall"})if(!prefs.ContainsKey(key))prefs[key]=true;
   bool Enabled(string key)=>!prefs.TryGetValue(key,out bool value)||value;
-  void SavePrefs(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}}
+  bool SavePrefs(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);return true;}catch{updateStatus.Text="Could not save settings.";return false;}}
   Action? refreshBudget=null;
   var options=new StackPanel();
   var appearance=new StackPanel();var hardware=new StackPanel();var compatibility=new StackPanel();var performance=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};var cpuCard=new TelemetryCard("System CPU",Color.FromRgb(116,183,255));
@@ -588,6 +588,14 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   for(int i=0;i<pages.Length;i++){int index=i;var b=new Button{Content=pages[i].name,Margin=new Thickness(0,2,0,2),Width=154,Height=32};Round(b);b.Width=154;b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Padding=new Thickness(10,0,4,0);b.FontSize=13;var navTemplate=new ControlTemplate(typeof(Button));var navBorder=new FrameworkElementFactory(typeof(Border));navBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(8));navBorder.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});var navPresenter=new FrameworkElementFactory(typeof(ContentPresenter));navPresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);navPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);navPresenter.SetValue(FrameworkElement.MarginProperty,new Thickness(10,0,4,0));navBorder.AppendChild(navPresenter);navTemplate.VisualTree=navBorder;b.Template=navTemplate;b.Background=Brushes.Transparent;b.Click+=(_,_)=>ShowSection(index);navButtons.Add(b);categories.Children.Add(b);}
   var detail=new StackPanel{Margin=new Thickness(8,0,4,0)};detail.Children.Add(sectionTitle);detail.Children.Add(pageHost);
   settingsBody.Children.Add(new ScrollViewer{Content=categories,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});var detailScroll=new ScrollViewer{Content=detail,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};Grid.SetColumn(detailScroll,1);settingsBody.Children.Add(detailScroll);
+  var saveFooter=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(4,6,8,4)};
+  var saveFeedback=new TextBlock{Text="Preferences save automatically",Foreground=Brushes.Silver,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};
+  var saveSettingsButton=new Button{Content="Save settings",Width=132,Height=30};Round(saveSettingsButton);
+  saveSettingsButton.Click+=(_,_)=>{bool saved=SavePrefs();saveFeedback.Text=saved?"Settings saved · "+DateTime.Now.ToString("t"):"Save failed — try again";saveFeedback.Foreground=saved?Brushes.LightGreen:Brushes.Orange;};
+  saveFooter.Children.Add(saveFeedback);saveFooter.Children.Add(saveSettingsButton);
+  settingsBody.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+  settingsBody.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+  Grid.SetRow(saveFooter,1);Grid.SetColumnSpan(saveFooter,2);settingsBody.Children.Add(saveFooter);
   settingsPage.Children.Add(settingsBody);ShowSection(0);
   Window? controlCenter=null;
   var centerButton=new Button{Content="Open Control Center",Width=190,Margin=new Thickness(4)};Round(centerButton);generalSection.Children.Insert(0,centerButton);
