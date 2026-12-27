@@ -326,6 +326,7 @@ internal static class Program {
   bool SavePrefs(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);return true;}catch{updateStatus.Text="Could not save settings.";return false;}}
   Action? refreshBudget=null;
   var options=new StackPanel();
+  bool manualSafeMode=Array.Exists(args,a=>a=="--safe-mode");
   var appearance=new StackPanel();var hardware=new StackPanel();var compatibility=new StackPanel();var performance=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};var cpuCard=new TelemetryCard("System CPU",Color.FromRgb(116,183,255));
   var ramCard=new TelemetryCard("System memory",Color.FromRgb(141,220,173));
   hardware.Children.Add(cpuCard);hardware.Children.Add(ramCard);hardware.Children.Add(performance);
@@ -499,7 +500,7 @@ internal static class Program {
   generalSection.Children.Add(delayPicker);delayPicker.SelectionChanged+=(_,_)=>{if(delayPicker.SelectedItem is int seconds){try{using var k=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\EclipseIsland");k.SetValue("StartupDelay",seconds,Microsoft.Win32.RegistryValueKind.DWord);startupDelay=seconds;if(StartupEnabled())startupStatus.Text=$"Starts after a {seconds}-second launch delay.";}catch{startupStatus.Text="Could not save startup delay.";}}};
   var crashToggle=new CheckBox{Content="Recover from unexpected UI errors",Foreground=Brushes.White,Margin=new Thickness(0,8,0,4),IsChecked=prefs.TryGetValue("crashRecovery",out bool recover)&&recover};
   generalSection.Children.Add(crashToggle);crashToggle.Checked+=(_,_)=>{prefs["crashRecovery"]=true;SavePrefs();};crashToggle.Unchecked+=(_,_)=>{prefs["crashRecovery"]=false;SavePrefs();};
-  bool manualSafeMode=Array.Exists(args,a=>a=="--safe-mode");
+
   var safeToggle=new CheckBox{Content="Safe mode (disable visual effects)",Foreground=Brushes.White,IsChecked=manualSafeMode,Margin=new Thickness(0,8,0,4)};recovery.Children.Add(safeToggle);safeToggle.Checked+=(_,_)=>manualSafeMode=true;safeToggle.Unchecked+=(_,_)=>manualSafeMode=false;
   var crashPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"crash-history.txt");
   void RecordCrash(Exception error){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(crashPath)!);if(System.IO.File.Exists(crashPath)&&new System.IO.FileInfo(crashPath).Length>65536)System.IO.File.Delete(crashPath);System.IO.File.AppendAllText(crashPath,DateTime.UtcNow.ToString("O")+" "+error.GetType().Name+" | Eclipse "+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version+Environment.NewLine);}catch{}}
