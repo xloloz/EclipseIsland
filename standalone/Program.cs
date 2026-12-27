@@ -36,6 +36,7 @@ internal static class Program {
  }
  static bool OfflineLicense=false;
  static long OfflineExpires=0;
+ static long LicenseExpires=0;
  static void ValidateOffline(string json,string publicKey){
   using var doc=System.Text.Json.JsonDocument.Parse(json);
   var bytes=Convert.FromBase64String(doc.RootElement.GetProperty("payload").GetString()!);
@@ -58,7 +59,7 @@ internal static class Program {
     if(string.IsNullOrEmpty(license)){if(!System.IO.File.Exists(licensePath)){throw new InvalidOperationException("Enter your individual beta license.");}var clear=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(licensePath),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);try{license=System.Text.Encoding.UTF8.GetString(clear);}finally{Array.Clear(clear,0,clear.Length);}}
     if(!System.Text.RegularExpressions.Regex.IsMatch(license,@"\A[a-f0-9]{64}\z")){throw new InvalidOperationException("Invalid license format.");}
     var publicKey=await System.Threading.Tasks.Task.Run(()=>Convert.ToBase64String(DeviceIdentity.ExportPublicKey()));
-    var cache=licensePath+".offline";OfflineLicense=false;
+    var cache=licensePath+".offline";OfflineLicense=false;OfflineExpires=0;LicenseExpires=0;
     try{
     using var handler=new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false};
     using var client=new System.Net.Http.HttpClient(handler){Timeout=TimeSpan.FromSeconds(15)};
@@ -76,15 +77,17 @@ internal static class Program {
     var signature=await System.Threading.Tasks.Task.Run(()=>Convert.ToBase64String(DeviceIdentity.SignChallenge(nonce)));
     using var result=await Post("/activate",new{id,signature});
     if(!result.RootElement.GetProperty("active").GetBoolean())throw new InvalidOperationException();
+    long serverExpiry=result.RootElement.GetProperty("expiresAt").GetInt64();
     if(!string.IsNullOrEmpty(entered)){System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(licensePath)!);var clear=System.Text.Encoding.UTF8.GetBytes(license);try{System.IO.File.WriteAllBytes(licensePath,System.Security.Cryptography.ProtectedData.Protect(clear,scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));}finally{Array.Clear(clear,0,clear.Length);}}
     if(System.IO.File.Exists(cache))System.IO.File.Delete(cache);
     if(result.RootElement.TryGetProperty("offlineAuthorization",out var auth)){
      var json=auth.GetRawText();ValidateOffline(json,publicKey);
      System.IO.File.WriteAllBytes(cache,System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes(json),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));
     }
+    LicenseExpires=serverExpiry;
     }catch(Exception ex) when(string.IsNullOrEmpty(entered)&&(ex is System.Threading.Tasks.TaskCanceledException||ex is System.Net.Http.HttpRequestException h&&h.StatusCode==null&&h.HttpRequestError is System.Net.Http.HttpRequestError.NameResolutionError or System.Net.Http.HttpRequestError.ConnectionError)){
      var bytes=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(cache),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);
-     ValidateOffline(System.Text.Encoding.UTF8.GetString(bytes),publicKey);OfflineLicense=true;
+     ValidateOffline(System.Text.Encoding.UTF8.GetString(bytes),publicKey);OfflineLicense=true;LicenseExpires=0;
     }catch{try{System.IO.File.Delete(cache);}catch{}throw;}
  }
  static bool RequireLicense(string[] args){
@@ -509,6 +512,11 @@ internal static class Program {
   foreach(var item in new[]{("Open Windows Security","windowsdefender:"),("Open firewall settings","ms-settings:windowsdefender")}){var launchSecurity=new Button{Content=item.Item1,Width=180,Margin=new Thickness(0,4,0,4)};Round(launchSecurity);security.Children.Add(launchSecurity);launchSecurity.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.Item2){UseShellExecute=true});}catch{firewallStatus.Text="Could not open Windows settings.";}};}
   security.Children.Add(new TextBlock{Text="Device licensing · required",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
   var deviceStatus=new TextBlock{Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified at startup.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(deviceStatus);
+  var licenseCountdown=new TextBlock{Foreground=Brushes.White,FontSize=15,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,4)};security.Children.Add(licenseCountdown);
+  string Remaining(long expiry){if(expiry<=0)return "Not available";var seconds=Math.Max(0,expiry-DateTimeOffset.UtcNow.ToUnixTimeSeconds());if(seconds==0)return "Expired";var t=TimeSpan.FromSeconds(seconds);return $"{t.Days}d {t.Hours:00}h {t.Minutes:00}m {t.Seconds:00}s";}
+  void RefreshLicenseCountdown(){licenseCountdown.Text="License remaining: "+(LicenseExpires>0?Remaining(LicenseExpires):"Verify online for full expiry")+"\nOffline authorization: "+Remaining(OfflineExpires);}
+  RefreshLicenseCountdown();
+  var countdownTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};countdownTimer.Tick+=(_,_)=>{if(licenseCountdown.IsVisible)RefreshLicenseCountdown();};window.Loaded+=(_,_)=>countdownTimer.Start();window.Closed+=(_,_)=>countdownTimer.Stop();
   var deviceCheck=new Button{Content="Initialize secure device identity",Width=260,Margin=new Thickness(0,4,0,4)};Round(deviceCheck);security.Children.Add(deviceCheck);
   var identityStatus=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(identityStatus);
   deviceCheck.Click+=async (_,_)=>{deviceCheck.IsEnabled=false;try{identityStatus.Text="Checking TPM-backed identity…";var fingerprint=await System.Threading.Tasks.Task.Run(()=>DeviceIdentity.GetFingerprint());identityStatus.Text="Device identity ready: "+fingerprint.Substring(0,16)+"…";}catch{identityStatus.Text="TPM-backed identity unavailable.";}finally{deviceCheck.IsEnabled=true;}};
