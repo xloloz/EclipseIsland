@@ -89,20 +89,36 @@ internal static class Program {
  }
  static bool RequireLicense(string[] args){
   var path=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","license-v1.dat");
-  var gate=new Window{Title="Eclipse Island | Activation",Width=460,Height=320,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=new SolidColorBrush(Color.FromRgb(22,22,28)),Foreground=Brushes.White};
-  var body=new StackPanel{Margin=new Thickness(28)};gate.Content=body;
-  body.Children.Add(new TextBlock{Text="Activate Eclipse Island",FontSize=25,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White});
-  body.Children.Add(new TextBlock{Text="An active device-bound license is required. Enter your key once; future launches verify it automatically.",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Silver,Margin=new Thickness(0,12,0,12)});
-  var input=new PasswordBox{MaxLength=64,Height=32,Background=new SolidColorBrush(Color.FromRgb(40,40,48)),Foreground=Brushes.White};body.Children.Add(input);
-  var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Silver,Margin=new Thickness(0,10,0,10)};body.Children.Add(status);
-  var activate=new Button{Content="Activate / retry saved license",Height=34};body.Children.Add(activate);
-  var quit=new Button{Content="Exit",Height=30,Margin=new Thickness(0,8,0,0)};body.Children.Add(quit);quit.Click+=(_,_)=>gate.Close();
+  var gate=new Window{Title="Eclipse Island | Activation",Width=490,Height=510,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,Foreground=Brushes.White};
+  var shell=new Border{CornerRadius=new CornerRadius(26),BorderThickness=new Thickness(1),BorderBrush=new SolidColorBrush(Color.FromRgb(57,53,75)),Background=new LinearGradientBrush(Color.FromRgb(35,30,52),Color.FromRgb(14,15,21),90)};
+  gate.Content=shell;
+  var body=new StackPanel{Margin=new Thickness(32)};shell.Child=body;
+  var header=new DockPanel{Margin=new Thickness(0,0,0,20)};
+  var close=new TextBlock{Text="×",FontSize=23,Foreground=Brushes.Silver,Cursor=System.Windows.Input.Cursors.Hand};DockPanel.SetDock(close,Dock.Right);header.Children.Add(close);close.MouseLeftButtonUp+=(_,_)=>gate.Close();
+  header.Children.Add(new TextBlock{Text="E C L I P S E   /   I S L A N D",FontSize=11,Foreground=new SolidColorBrush(Color.FromRgb(180,169,242)),VerticalAlignment=VerticalAlignment.Center});body.Children.Add(header);
+  header.MouseLeftButtonDown+=(_,e)=>{if(e.OriginalSource!=close)try{gate.DragMove();}catch{}};
+  var emblem=new Grid{Width=54,Height=54,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,0,0,14)};
+  emblem.Children.Add(new System.Windows.Shapes.Ellipse{Fill=new SolidColorBrush(Color.FromRgb(128,106,231))});
+  emblem.Children.Add(new System.Windows.Shapes.Ellipse{Fill=new SolidColorBrush(Color.FromRgb(30,26,45)),Width=43,Height=43,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top});body.Children.Add(emblem);
+  body.Children.Add(new TextBlock{Text="Unlock your Eclipse",FontSize=28,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextAlignment=TextAlignment.Center});
+  body.Children.Add(new TextBlock{Text="Activate once with your personal license.\nYour access is securely linked to this PC.",TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center,Foreground=Brushes.Silver,Margin=new Thickness(0,8,0,22)});
+  body.Children.Add(new TextBlock{Text="LICENSE KEY",FontSize=11,Foreground=Brushes.Silver,Margin=new Thickness(0,0,0,7)});
+  var input=new PasswordBox{MaxLength=64,Height=36,Background=Brushes.Transparent,Foreground=Brushes.White,BorderThickness=new Thickness(0),Padding=new Thickness(10,7,10,0)};
+  body.Children.Add(new Border{CornerRadius=new CornerRadius(10),Background=new SolidColorBrush(Color.FromRgb(25,25,36)),BorderBrush=new SolidColorBrush(Color.FromRgb(65,61,83)),BorderThickness=new Thickness(1),Child=input});
+  var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Silver,FontSize=12,MinHeight=36,Margin=new Thickness(0,10,0,8)};body.Children.Add(status);
+  Button GateButton(string label,bool primary){
+   var button=new Button{Content=label,Height=40,Foreground=Brushes.White,Background=new SolidColorBrush(primary?Color.FromRgb(101,79,189):Color.FromRgb(35,34,48)),FontWeight=FontWeights.SemiBold};
+   button.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border Background='{TemplateBinding Background}' CornerRadius='12'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border></ControlTemplate>");
+   return button;
+  }
+  var activate=GateButton("Activate / verify license",true);body.Children.Add(activate);
+  var quit=GateButton("Exit Eclipse",false);quit.Margin=new Thickness(0,8,0,0);body.Children.Add(quit);quit.Click+=(_,_)=>gate.Close();
   bool busy=false,closed=false;gate.Closed+=(_,_)=>closed=true;
   async System.Threading.Tasks.Task Check(){
    if(busy||closed)return;busy=true;activate.IsEnabled=false;input.IsEnabled=false;status.Text="Verifying securely…";
    string entered=input.Password.Trim();input.Clear();
    try{await VerifyDeviceLicense(path,entered);if(!closed)gate.DialogResult=true;}
-   catch(System.Net.Http.HttpRequestException ex){status.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected. Check expiration, revocation or device binding.":"License server unavailable. Retry when connected.";}
+   catch(System.Net.Http.HttpRequestException ex){status.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected. Check expiration, revocation or device binding.":ex.StatusCode.HasValue?"License service returned HTTP "+(int)ex.StatusCode.Value+". Retry or contact support.":"Cannot reach licensing service. Check your connection.";}
    catch(Exception ex){status.Text=ex is InvalidOperationException&&ex.Message=="Enter your individual beta license."?ex.Message:"Verification failed. Check your license, connection and TPM.";}
    finally{busy=false;activate.IsEnabled=true;input.IsEnabled=true;}
   }
