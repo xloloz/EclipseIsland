@@ -58,7 +58,7 @@ internal sealed class SettingsRecoveryStore
     private static Dictionary<string, bool> Conservative(Dictionary<string, bool>? source)
     {
         var values = source == null ? new Dictionary<string, bool>() : new Dictionary<string, bool>(source);
-        foreach (var key in new[] { "remoteDiagnostics", "autoCity", "windowsLocation", "autoWeather", "spotifyWindowsFallback" })
+        foreach (var key in new[] { "remoteDiagnostics", "remoteBetaDiagnostics", "autoCity", "windowsLocation", "autoWeather", "spotifyWindowsFallback" })
             values[key] = false;
         return values;
     }
@@ -151,7 +151,7 @@ internal sealed class SettingsRecoveryStore
             var store = new SettingsRecoveryStore(file);
             if (!store.Load().FirstLaunch) throw new InvalidOperationException("Fresh install detection failed.");
             var prefs = new Dictionary<string, bool> { ["visualizer"] = false, ["gameReduction:rocketleague"] = false,
-                ["gamingLiveTemperature"] = true, ["remoteDiagnostics"] = true, ["autoCity"] = true,
+                ["gamingLiveTemperature"] = true, ["remoteDiagnostics"] = true, ["remoteBetaDiagnostics"] = true, ["autoCity"] = true,
                 ["windowsLocation"] = true, ["autoWeather"] = true, ["spotifyWindowsFallback"] = true };
             if (!store.Save(prefs).BackupSaved || !store.Export(prefs)) throw new InvalidOperationException("Backups failed.");
             var normal = new SettingsRecoveryStore(file).Load();
@@ -162,7 +162,7 @@ internal sealed class SettingsRecoveryStore
             var recovered = store.Load();
             if (!recovered.Recovered || recovered.FirstLaunch || recovered.Preferences["visualizer"] ||
                 recovered.Preferences["gameReduction:rocketleague"] || !recovered.Preferences["gamingLiveTemperature"] ||
-                recovered.Preferences["remoteDiagnostics"] || recovered.Preferences["autoCity"] ||
+                recovered.Preferences["remoteDiagnostics"] || recovered.Preferences["remoteBetaDiagnostics"] || recovered.Preferences["autoCity"] ||
                 recovered.Preferences["windowsLocation"] || recovered.Preferences["autoWeather"] ||
                 recovered.Preferences["spotifyWindowsFallback"] || Directory.GetFiles(dir, "settings.json.invalid-*").Length != 1 ||
                 !store.Save(recovered.Preferences).BackupSaved)

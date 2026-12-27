@@ -150,8 +150,38 @@ internal sealed class BetaDiagnostics
         b.AppendLine("Eclipse process usage (CPU % of logical processors available to Eclipse; working-set RAM; no sensor helper or game included):");
         b.AppendLine("Monitoring: "+(monitoring?"on":"paused"));
         foreach(var mode in new[]{Activity.Desktop,Activity.DesktopReduced,Activity.Gaming,Activity.GamingReduced})b.AppendLine(UsageLine(mode));
-        b.AppendLine("Measurements are observed session intervals, not stress tests or guaranteed performance. Optional features may be absent or untested. Nothing was uploaded.");
+        b.AppendLine("Measurements are observed session intervals, not stress tests or guaranteed performance. Optional features may be absent or untested. Copying this report does not upload it.");
         return b.ToString();
+    }
+    // An explicit, typed allowlist; never serialize the raw inventory or the clipboard report.
+    internal bool ReadyToShare()
+    {
+        bool desktop=GetUsage(Activity.Desktop).Enough||GetUsage(Activity.DesktopReduced).Enough;
+        bool gaming=GetUsage(Activity.Gaming).Enough||GetUsage(Activity.GamingReduced).Enough;
+        return (desktop&&gaming)||new[]{Activity.Desktop,Activity.DesktopReduced,Activity.Gaming,Activity.GamingReduced}
+            .Any(m=>GetUsage(m) is var u&&u.Enough&&u.Seconds>=120);
+    }
+    internal string UploadJson(Version version,Version windows,string reportId)
+    {
+        var modes=new[]{Activity.Desktop,Activity.DesktopReduced,Activity.Gaming,Activity.GamingReduced};
+        return System.Text.Json.JsonSerializer.Serialize(new{
+            kind="beta-performance",schemaVersion=1,reportId,version=version.ToString(),
+            windowsBuild=windows.ToString(),cpuVendor=cpu.ToString(),logicalProcessors=processors,
+            gpuVendors=gpuInventoryChecked?(int)gpus:-1,
+            ramGb=memory>0?(double?)Math.Round(memory/1073741824d,1):null,
+            installation=installation.ToString(),audio=audio.ToString(),rendererTier=renderer,
+            driver=driver.ToString(),gpuCounters=features[Feature.GpuCounters].ToString(),
+            cpuTemperature=features[Feature.CpuTemperature].ToString(),gpuTemperature=features[Feature.GpuTemperature].ToString(),
+            presentFps=features[Feature.PresentFps].ToString(),startupSeconds=uiStartupSeconds is double seconds?Math.Round(seconds,2):(double?)null,
+            modes=modes.Select(m=>{
+                var u=GetUsage(m);
+                return new{mode=m.ToString(),samples=u.Samples,seconds=Math.Round(u.Seconds,1),
+                    avgCpu=u.AvgCpu is double a?Math.Round(a,2):(double?)null,
+                    peakCpu=u.PeakCpu is double p?Math.Round(p,2):(double?)null,
+                    avgRamMb=u.AvgRamMb is double r?Math.Round(r,1):(double?)null,
+                    peakRamMb=u.PeakRamMb is double q?Math.Round(q,1):(double?)null};
+            }).ToArray()
+        });
     }
     internal static string SelfTest()
     {
