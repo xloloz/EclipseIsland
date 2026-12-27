@@ -166,6 +166,7 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
+  if(args.Length==2&&args[0]=="--gaming-layout-test"){System.IO.File.WriteAllText(args[1],GamingDashboard.SelfTest());return;}
   if(args.Length==2&&args[0]=="--frame-capture-test"){System.IO.File.WriteAllText(args[1],NativeFrameCapture.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--component-sensor-test"){System.IO.File.WriteAllText(args[1],ComponentSensorEngine.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
@@ -690,16 +691,15 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
    var firstDay=new DateTime(today.Year,today.Month,1);for(int i=0;i<(int)firstDay.DayOfWeek;i++)days.Children.Add(new Border());
    for(int d=1;d<=DateTime.DaysInMonth(today.Year,today.Month);d++)days.Children.Add(new Border{Height=30,Margin=new Thickness(3,1,3,1),CornerRadius=new CornerRadius(8),Background=d==today.Day?new SolidColorBrush(Color.FromRgb(65,85,110)):Brushes.Transparent,Child=new TextBlock{Text=d.ToString(),Foreground=Brushes.White,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}});}
   RefreshCalendar();
-  var gamingPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(16,4,16,8)};
-  gamingPage.Children.Add(new TextBlock{Text="G A M I N G   /   L I V E",Foreground=Brushes.Silver,FontSize=11});
-  var gamingState=new TextBlock{FontSize=21,Foreground=Brushes.White,Margin=new Thickness(0,5,0,8)};gamingPage.Children.Add(gamingState);
-  var gamingCards=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};
-  TextBlock GamingCard(string label){var body=new StackPanel();body.Children.Add(new TextBlock{Text=label,Foreground=Brushes.Silver,FontSize=11});var value=new TextBlock{Foreground=Brushes.White,FontSize=17,TextWrapping=TextWrapping.Wrap};body.Children.Add(value);gamingCards.Children.Add(new Border{Background=new SolidColorBrush(Color.FromArgb(190,30,30,39)),CornerRadius=new CornerRadius(14),Padding=new Thickness(9),Margin=new Thickness(2),Child=body});return value;}
-  var gamingRam=GamingCard("FREE RAM");var gamingUsed=GamingCard("RAM LOAD");var gamingMode=GamingCard("PROFILE");var gamingLoad=GamingCard("CPU LOAD");var gamingFps=GamingCard("PRESENT FPS");gamingFps.Text="Waiting…";var gamingCpu=GamingCard("CPU TEMP");gamingCpu.Text="—";var gamingGpu=GamingCard("GPU TEMP");gamingGpu.Text="—";var gpuLoadCard=GamingCard("GPU PEAK ENGINE");var vramCard=GamingCard("VRAM USED / ALL");var sharedGpuCard=GamingCard("SHARED GPU RAM");gpuLoadCard.Text=vramCard.Text=sharedGpuCard.Text="—";gamingPage.Children.Add(gamingCards);
-  gamingPage.Children.Add(new TextBlock{Text="DirectX FPS · More sensors in Control Center",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(4,8,4,0)});
-  var gamingSensors=new CheckBox{Content="Enable live temperature sensors",Foreground=Brushes.Silver,Margin=new Thickness(4,3,0,0)};gamingPage.Children.Add(gamingSensors);bool gamingSensorBusy=false;DateTime nextGamingSensor=DateTime.MinValue;
+  var gamingPage=new GamingDashboard{Visibility=Visibility.Collapsed};
+  var gamingState=gamingPage.Game;var gamingSensors=gamingPage.Temperature;
+  var gamingRam=gamingPage["FREE RAM"];var gamingUsed=gamingPage["RAM LOAD"];var gamingMode=gamingPage["PROFILE"];
+  var gamingLoad=gamingPage["CPU LOAD"];var gamingFps=gamingPage["PRESENT FPS"];var gamingCpu=gamingPage["CPU TEMP"];var gamingGpu=gamingPage["GPU TEMP"];
+  var gpuLoadCard=gamingPage["GPU ENGINE"];var vramCard=gamingPage["VRAM USED"];var sharedGpuCard=gamingPage["SHARED GPU RAM"];
+  gamingFps.Text="Waiting…";
+  bool gamingSensorBusy=false;DateTime nextGamingSensor=DateTime.MinValue;
   async void RefreshGamingSensors(){if(!gamingPage.IsVisible||gamingSensors.IsChecked!=true||manualSafeMode||gamingSensorBusy||DateTime.UtcNow<nextGamingSensor)return;gamingSensorBusy=true;nextGamingSensor=DateTime.UtcNow.AddSeconds(30);try{var readings=await System.Threading.Tasks.Task.Run(()=>{var computer=new LibreHardwareMonitor.Hardware.Computer{IsCpuEnabled=true,IsGpuEnabled=true};float? cpu=null,gpu=null;try{computer.Open();foreach(var hw in computer.Hardware){hw.Update();foreach(var s in hw.Sensors){if(s.SensorType!=LibreHardwareMonitor.Hardware.SensorType.Temperature||s.Value is not float v||!float.IsFinite(v)||v<=0||v>125)continue;if(hw.HardwareType==LibreHardwareMonitor.Hardware.HardwareType.Cpu&&(s.Name.Contains("Package",StringComparison.OrdinalIgnoreCase)||s.Name.Contains("Tctl/Tdie",StringComparison.OrdinalIgnoreCase)))cpu=cpu.HasValue?Math.Max(cpu.Value,v):v;if(hw.HardwareType.ToString().StartsWith("Gpu",StringComparison.Ordinal)&&s.Name.Equals("GPU Core",StringComparison.OrdinalIgnoreCase))gpu=gpu.HasValue?Math.Max(gpu.Value,v):v;}}return(cpu,gpu);}finally{computer.Close();}});if(gamingPage.IsVisible&&gamingSensors.IsChecked==true&&!manualSafeMode){gamingCpu.Text=readings.cpu is float ct?$"{ct:0} °C":"—";gamingGpu.Text=readings.gpu is float gt?$"{gt:0} °C":"—";}}catch{gamingCpu.Text=gamingGpu.Text="—";}finally{gamingSensorBusy=false;}}
-  gamingSensors.Checked+=(_,_)=>{nextGamingSensor=DateTime.MinValue;RefreshGamingSensors();};gamingSensors.Unchecked+=(_,_)=>{gamingCpu.Text=gamingGpu.Text="—";};
+  gamingPage.BindTemperaturePreference(prefs,SavePrefs,enabled=>{nextGamingSensor=DateTime.MinValue;if(enabled)RefreshGamingSensors();else gamingCpu.Text=gamingGpu.Text="—";});
   using var nativeFrames=new NativeFrameCapture();
   void RefreshNativeFps(){
    bool allowed=gamingPage.IsVisible&&!manualSafeMode&&Enabled("resourceMonitor")&&Enabled("nativeFps");
@@ -758,7 +758,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   var dragOption=new CheckBox{Content="Allow mouse dragging",Foreground=Brushes.White,IsChecked=Enabled("allowDrag"),Margin=new Thickness(4)};
   dragOption.Click+=(_,_)=>{prefs["allowDrag"]=dragOption.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};generalSection.Children.Insert(0,dragOption);
   bool isExpanded=false;
-  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:index==3?390:420;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==2?700:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:index==3?GamingDashboard.ExpandedHeight:420;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==3?GamingDashboard.ExpandedWidth:index==2?700:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
   int stabilityStage=0;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
