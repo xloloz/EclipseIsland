@@ -18,7 +18,7 @@ internal sealed class SpotifyConnectVolume : IDisposable
     private sealed record Account(string ClientId, string DeviceName, string RefreshToken);
     internal sealed record Device(string Id, string Name, int Volume);
     private readonly string path;
-    private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
+    private readonly HttpClient http;
     private readonly SemaphoreSlim serial = new(1, 1);
     private readonly CancellationTokenSource stop = new();
     private Account? account;
@@ -26,13 +26,23 @@ internal sealed class SpotifyConnectVolume : IDisposable
     private DateTime expires, nextPoll, blockedUntil;
     private Device? device;
     private long verifiedAt=long.MinValue;
+    private bool needsAuthorization,polling;
+    internal bool NeedsAuthorization=>needsAuthorization;
+    internal bool Checking=>polling;
+    internal void Wake(){if(!needsAuthorization)nextPoll=DateTime.MinValue;}
+    private sealed class TokenRejected : Exception
+    {
+        internal bool Reauthorize {get;}
+        internal TokenRejected(bool reauthorize):base("Spotify token exchange rejected"){Reauthorize=reauthorize;}
+    }
     internal bool Configured => account != null;
     internal string ClientId => account?.ClientId ?? DefaultClientId;
     internal string DeviceName => account?.DeviceName ?? Environment.MachineName;
-    internal Device? Current => device;
+    internal Device? Current => device is Device d && Environment.TickCount64-verifiedAt<=25000 ? d : null;
     internal string Status { get; private set; } = "Not connected. Optional Spotify Premium connection.";
     internal SpotifyConnectVolume()
     {
+        http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
         path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EclipseIsland", "spotify-connect.dat");
         try
         {
@@ -46,6 +56,12 @@ internal sealed class SpotifyConnectVolume : IDisposable
             }
         }
         catch { Status = "Spotify connection could not be restored. Reconnect in Settings."; }
+    }
+    private SpotifyConnectVolume(HttpMessageHandler fakeHandler)
+    {
+        http = new HttpClient(fakeHandler);
+        path = "";
+        account = new Account(new string('a',32),"PC","fixture-only");
     }
     internal static bool ValidClientId(string id) => id.Length == 32 && System.Linq.Enumerable.All(id, Uri.IsHexDigit);
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -113,7 +129,7 @@ internal sealed class SpotifyConnectVolume : IDisposable
             string refresh = root.GetProperty("refresh_token").GetString() ?? throw new InvalidDataException();
             if (refresh.Length == 0) throw new InvalidDataException();
             var replacement = new Account(clientId, deviceName, refresh);
-            SetAccess(root); Save(replacement); blockedUntil = nextPoll = DateTime.MinValue; device = null;
+            SetAccess(root); Save(replacement); blockedUntil = nextPoll = DateTime.MinValue; device = null;needsAuthorization=false;
             Status = "Spotify account connected. Play music on this PC.";
         }
         catch (OperationCanceledException) { Status = "Spotify sign-in cancelled or timed out."; }
@@ -124,7 +140,24 @@ internal sealed class SpotifyConnectVolume : IDisposable
     {
         using var data = new FormUrlEncodedContent(values);
         using var response = await http.PostAsync("https://accounts.spotify.com/api/token", data, cancellation);
-        response.EnsureSuccessStatusCode();
+        if(!response.IsSuccessStatusCode)
+        {
+            bool rejected=false;
+            if((int)response.StatusCode==400|| (int)response.StatusCode==401)
+            {
+                try{using var error=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
+                    rejected=error.RootElement.TryGetProperty("error",out var reason)&&reason.ValueKind==JsonValueKind.String&&
+                        (reason.GetString()=="invalid_grant"||reason.GetString()=="invalid_client");
+                }catch(JsonException){}
+            }
+            if(rejected)throw new TokenRejected(true);
+            if((int)response.StatusCode==429)
+            {
+                var delay=response.Headers.RetryAfter?.Delta??TimeSpan.FromMinutes(1);
+                blockedUntil=DateTime.UtcNow.AddSeconds(Math.Clamp(delay.TotalSeconds,30,86400));
+            }
+            response.EnsureSuccessStatusCode();
+        }
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
     }
     private void SetAccess(JsonElement root)
@@ -155,7 +188,7 @@ internal sealed class SpotifyConnectVolume : IDisposable
         device = null;
         switch ((int)response.StatusCode)
         {
-            case 401: accessToken = ""; Status = "Spotify authorization expired; retry or reconnect."; break;
+            case 401: accessToken = ""; blockedUntil=DateTime.UtcNow.AddSeconds(30); Status = "Spotify authorization temporarily rejected; retrying."; break;
             case 403: blockedUntil = DateTime.UtcNow.AddMinutes(5); Status = "Spotify permission denied. Premium and authorized beta access are required."; break;
             case 429:
                 string body = await response.Content.ReadAsStringAsync(ct);
@@ -191,7 +224,13 @@ internal sealed class SpotifyConnectVolume : IDisposable
     }
     private async Task<bool> ReadDevice(CancellationToken ct)
     {
-        using var response = await Send(HttpMethod.Get, "me/player/devices", ct);
+        using var first = await Send(HttpMethod.Get, "me/player/devices", ct);
+        // A newly restarted client may have a rejected access token. Refresh
+        // once, then retry the same read; never spam the API or discard a saved account.
+        HttpResponseMessage? retry=null;
+        if((int)first.StatusCode==401){device=null;accessToken="";retry=await Send(HttpMethod.Get,"me/player/devices",ct);}
+        using var retryResponse=retry;
+        var response=retry??first;
         if (!await CheckResponse(response, ct)) return false;
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         device = ChooseDevice(json.RootElement, account!.DeviceName);
@@ -201,15 +240,17 @@ internal sealed class SpotifyConnectVolume : IDisposable
     }
     internal async Task PollAsync()
     {
-        if (!Configured || DateTime.UtcNow < nextPoll || DateTime.UtcNow < blockedUntil || !await serial.WaitAsync(0)) return;
+        if (!Configured || needsAuthorization || DateTime.UtcNow < nextPoll || DateTime.UtcNow < blockedUntil || !await serial.WaitAsync(0)) return;
         nextPoll = DateTime.UtcNow.AddSeconds(12);
+        polling=true;
         try { if (Configured) await ReadDevice(stop.Token); }
-        catch { device = null; Status = "Spotify connection unavailable. No mixer fallback while connected."; }
-        finally { serial.Release(); }
+        catch(TokenRejected ex) when(ex.Reauthorize){device=null;needsAuthorization=true;Status="Spotify authorization expired or revoked. Reconnect once.";}
+        catch { device = null; nextPoll=DateTime.UtcNow.AddSeconds(15); Status = "Spotify connection temporarily unavailable. Automatically retrying."; }
+        finally { polling=false;serial.Release(); }
     }
     internal async Task<bool> SetVolumeAsync(int volume, string expectedDevice, long requestedAt)
     {
-        if (!Configured || DateTime.UtcNow < blockedUntil || !await serial.WaitAsync(TimeSpan.FromSeconds(2), stop.Token)) return false;
+        if (!Configured || needsAuthorization || DateTime.UtcNow < blockedUntil || !await serial.WaitAsync(TimeSpan.FromSeconds(2), stop.Token)) return false;
         try
         {
             // Reuse only a recent, exact active desktop verification. Refresh stale devices.
@@ -224,7 +265,8 @@ internal sealed class SpotifyConnectVolume : IDisposable
             Status = "Spotify volume command sent; waiting for confirmation.";
             return true;
         }
-        catch { device = null; Status = "Spotify volume command failed. No Windows mixer fallback."; return false; }
+        catch(TokenRejected ex) when(ex.Reauthorize){device=null;needsAuthorization=true;Status="Spotify authorization expired or revoked. Reconnect once.";return false;}
+        catch { device = null; Status = "Spotify volume command failed. Reconnecting automatically.";nextPoll=DateTime.UtcNow.AddSeconds(10);return false; }
         finally { serial.Release(); }
     }
     internal async Task DisconnectAsync()
@@ -233,7 +275,7 @@ internal sealed class SpotifyConnectVolume : IDisposable
         try
         {
             if (File.Exists(path)) File.Delete(path);
-            account = null; device = null; accessToken = ""; expires = blockedUntil = nextPoll = DateTime.MinValue;
+            account = null; device = null; accessToken = ""; expires = blockedUntil = nextPoll = DateTime.MinValue;needsAuthorization=false;
             Status = "Disconnected locally. Revoke access in your Spotify account if desired.";
         }
         catch { Status = "Couldn't remove the local connection. Try again."; }
@@ -248,7 +290,49 @@ internal sealed class SpotifyConnectVolume : IDisposable
             ChooseDevice(json.RootElement,"Phone")!=null || ChooseDevice(json.RootElement,"other")!=null ||
             !ValidClientId(new string('a',32)) || ValidClientId("not-an-id"))
             throw new InvalidOperationException("Spotify Connect selection failed.");
-        return "Spotify Connect PKCE challenge and explicit supported computer-device selection passed (simulated API data; no Spotify account or network required).";
+        var handler=new RecoveryFixture();
+        using(var reconnect=new SpotifyConnectVolume(handler))
+        {
+            reconnect.PollAsync().GetAwaiter().GetResult();
+            if(reconnect.Current?.Volume!=42||handler.Tokens!=2||handler.Devices!=2||reconnect.NeedsAuthorization)
+                throw new InvalidOperationException("Spotify 401 refresh recovery failed.");
+            reconnect.verifiedAt-=26000;
+            if(reconnect.Current!=null)throw new InvalidOperationException("Stale Spotify device accepted.");
+            reconnect.Wake();reconnect.PollAsync().GetAwaiter().GetResult();
+            if(reconnect.Current?.Volume!=42)throw new InvalidOperationException("Spotify device did not reappear.");
+            handler.Limit=true;reconnect.Wake();reconnect.PollAsync().GetAwaiter().GetResult();
+            int before=handler.Devices;reconnect.Wake();reconnect.PollAsync().GetAwaiter().GetResult();
+            if(reconnect.Current!=null||handler.Devices!=before||reconnect.NeedsAuthorization)
+                throw new InvalidOperationException("Spotify retry limit ignored.");
+        }
+        using(var revoked=new SpotifyConnectVolume(new RecoveryFixture{Revoked=true}))
+        {
+            revoked.PollAsync().GetAwaiter().GetResult();
+            if(!revoked.NeedsAuthorization||revoked.Current!=null||!revoked.Configured)
+                throw new InvalidOperationException("Revoked authorization recovery failed.");
+        }
+        return "Spotify Connect PKCE, exact device selection, 401 refresh, device rediscovery, stale-device expiry, rate-limit backoff and revoked-authorization handling passed (simulated API, no account/network).";
+    }
+    private sealed class RecoveryFixture : HttpMessageHandler
+    {
+        internal int Tokens,Devices;
+        internal bool Limit,Revoked;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
+        {
+            HttpResponseMessage Response(HttpStatusCode code,string body)=>new(code){Content=new StringContent(body,Encoding.UTF8,"application/json")};
+            if(request.RequestUri?.AbsolutePath=="/api/token")
+            {
+                Tokens++;
+                return Task.FromResult(Revoked?Response(HttpStatusCode.BadRequest,"{\"error\":\"invalid_grant\"}"):Response(HttpStatusCode.OK,"{\"access_token\":\"fake\",\"expires_in\":3600}"));
+            }
+            if(request.RequestUri?.AbsolutePath=="/v1/me/player/devices")
+            {
+                Devices++;
+                if(Limit)return Task.FromResult(Response((HttpStatusCode)429,"{}"));
+                return Task.FromResult(Devices==1?Response(HttpStatusCode.Unauthorized,"{}"):Response(HttpStatusCode.OK,"""{"devices":[{"id":"local","name":"PC","type":"Computer","is_active":true,"is_restricted":false,"supports_volume":true,"volume_percent":42}]}"""));
+            }
+            throw new InvalidOperationException("Unexpected fixture request.");
+        }
     }
     public void Dispose() { stop.Cancel(); http.Dispose(); }
 }

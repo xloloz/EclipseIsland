@@ -425,12 +425,20 @@ internal static class Program {
    var route=nativeKind==SpotifyMediaSelection.Kind.NamedSpotify&&!playbackUsesBridge?SpotifyAudioEngine.Route.None:SpotifyAudioEngine.SelectRoute(linked,audioSnapshot.Count,spotifyConnect.Configured,spotifyConnect.Current!=null,allowWindowsSpotify);
    if(route!=volumeRoute){queuedVolume=null;directRequest=null;directDevice=null;volumeUntil=DateTime.MinValue;volumeRoute=route;}
    volume.IsEnabled=route!=SpotifyAudioEngine.Route.None;
+   volume.Visibility=route==SpotifyAudioEngine.Route.None?Visibility.Collapsed:Visibility.Visible;
    volume.ToolTip=route switch{
     SpotifyAudioEngine.Route.Bridge=>"Spotify internal volume · optional Spicetify connected.",
     SpotifyAudioEngine.Route.Direct=>"Official Spotify Connect volume · "+spotifyConnect.Status,
     SpotifyAudioEngine.Route.Windows=>"Spotify Windows app volume · independent of Spotify internal slider. Windows mute is preserved.",
-    _=>spotifyConnect.Configured?spotifyConnect.Status:allowWindowsSpotify?"Play audio in Spotify to create a Windows audio session.":"Connect Spotify in Control Center → Permissions for direct volume."};
-   if(route==SpotifyAudioEngine.Route.None){volumeText.Text=nativeKind==SpotifyMediaSelection.Kind.NamedSpotify&&!playbackUsesBridge?"Volume in Spotify player":spotifyConnect.Configured?"Spotify unavailable":allowWindowsSpotify?"Open Spotify":"Connect Spotify";return;}
+    _=>spotifyConnect.Configured?spotifyConnect.Status+" · "+bridge.Status:allowWindowsSpotify?"Play audio in Spotify to create a Windows audio session.":bridge.HasInstalledExtension?bridge.Status:"Connect Spotify in Control Center → Permissions for direct volume."};
+   if(route==SpotifyAudioEngine.Route.None){
+    volumeText.ToolTip=volume.ToolTip;
+    volumeText.Text=nativeKind==SpotifyMediaSelection.Kind.NamedSpotify&&!playbackUsesBridge?"Volume in Spotify player":
+     spotifyConnect.NeedsAuthorization?"Reconnect Spotify":
+     spotifyConnect.Configured&&spotifyConnect.Status.StartsWith("Play Spotify")?"Play Spotify to connect":
+     spotifyConnect.Configured&&spotifyConnect.Status.Contains("limit",StringComparison.OrdinalIgnoreCase)?"Spotify limit · retrying":
+     spotifyConnect.Configured||bridge.HasInstalledExtension?"Reconnecting Spotify…":allowWindowsSpotify?"Open Spotify":"Connect Spotify";return;
+   }
    if(volume.IsMouseCaptureWithin||queuedVolume!=null||directRequest!=null||nativeWriteBusy||directBusy||DateTime.UtcNow<volumeUntil)return;
    double actual=route==SpotifyAudioEngine.Route.Bridge?v:route==SpotifyAudioEngine.Route.Direct?(spotifyConnect.Current?.Volume??0)/100d:audioSnapshot.Volume;
    syncing=true;try{
@@ -445,7 +453,7 @@ internal static class Program {
    if(!directBusy&&directRequest is SpotifyAudioEngine.Request direct&&directDevice is string target&&(directRelease||Environment.TickCount64-lastDirectDispatch>=(volume.IsMouseCaptureWithin?450:120))){
     directRequest=null;directDevice=null;directRelease=false;lastDirectDispatch=Environment.TickCount64;
     if(volumeRoute==SpotifyAudioEngine.Route.Direct&&Environment.TickCount64-direct.Created<=3000&&spotifyConnect.Current?.Id==target){
-     directBusy=true;try{bool sent=await spotifyConnect.SetVolumeAsync((int)Math.Round(direct.Value*100),target,direct.Created);volumeUntil=sent?DateTime.UtcNow.AddMilliseconds(1200):DateTime.MinValue;if(!sent)volumeText.Text="Spotify unavailable";}finally{directBusy=false;}
+     directBusy=true;try{bool sent=await spotifyConnect.SetVolumeAsync((int)Math.Round(direct.Value*100),target,direct.Created);if(volumeRoute==SpotifyAudioEngine.Route.Direct)volumeUntil=sent?DateTime.UtcNow.AddMilliseconds(1200):DateTime.MinValue;}finally{directBusy=false;}
     }
    }
    if(nativeWriteBusy||queuedVolume is not SpotifyAudioEngine.Request request)return;
@@ -675,22 +683,34 @@ internal static class Program {
    if(spotifySetupBusy)return;spotifySetupBusy=true;connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;queuedVolume=null;directRequest=null;
    try{await spotifyConnect.DisconnectAsync();}finally{spotifySetupBusy=false;connectSpotify.IsEnabled=true;disconnectSpotify.IsEnabled=spotifyConnect.Configured;spotifyStatus.Text=spotifyConnect.Status;UpdateVolumeUI();}
   };
+  bool previousBridgeConnection=false,previousMusicVisibility=false,spotifyTimerBusy=false;
   var spotifyConnectTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
   spotifyConnectTimer.Tick+=async (_,_)=>{
+   if(spotifyTimerBusy)return;
    if(spotifySetupBusy){spotifyStatus.Text=spotifyConnect.Status;return;}
-   if(window.IsVisible&&volumeRow.IsVisible&&DateTime.UtcNow>=nextSpotifyDetect){
-    nextSpotifyDetect=DateTime.UtcNow.AddSeconds(8);
-    spotifyDesktopDetected=await System.Threading.Tasks.Task.Run(SpotifyAudioEngine.DesktopRunning);
-   }
-   bool directConnected=spotifyConnect.Configured;
-   bool bridgeConnected=bridge.Read(out double ignoredBridge);
-   connectQuick.Visibility=!directConnected&&!bridgeConnected&&(spotifyDesktopDetected||audioSnapshot.Count>0)&&SpotifyConnectVolume.ValidClientId(SpotifyConnectVolume.DefaultClientId)?Visibility.Visible:Visibility.Collapsed;
-   if(directConnected&&((window.IsVisible&&volumeRow.IsVisible)||compatibility.IsVisible)&&!directBusy&&directRequest==null)await spotifyConnect.PollAsync();
-   if(compatibility.IsVisible){
-    spotifyRouteLabel.Text=bridgeConnected?"Spicetify bridge · connected":directConnected&&spotifyConnect.Current!=null?"Spotify Connect · connected":directConnected?"Spotify Connect · waiting for device":allowWindowsSpotify&&audioSnapshot.Count>0?"Windows app-volume fallback":"No direct volume connection";
-    spotifyStatus.Text=spotifyConnect.Status+(spotifyDesktopDetected?" · Spotify desktop detected.":"");
-   }
-   if(volumeRow.IsVisible)UpdateVolumeUI();
+   spotifyTimerBusy=true;
+   try{
+    bridge.EnsureListening();
+    bool relevant=(window.IsVisible&&volumeRow.IsVisible)||compatibility.IsVisible;
+    bool directConnected=spotifyConnect.Configured,bridgeConnected=bridge.Read(out double ignoredBridge);
+    if((previousBridgeConnection&&!bridgeConnected)||(relevant&&!previousMusicVisibility))spotifyConnect.Wake();
+    previousBridgeConnection=bridgeConnected;previousMusicVisibility=relevant;
+    if(relevant&&DateTime.UtcNow>=nextSpotifyDetect){
+     nextSpotifyDetect=DateTime.UtcNow.AddSeconds(8);
+     spotifyDesktopDetected=await System.Threading.Tasks.Task.Run(SpotifyAudioEngine.DesktopRunning);
+    }
+    connectQuick.Visibility=(!directConnected||spotifyConnect.NeedsAuthorization)&&!bridgeConnected&&(spotifyDesktopDetected||audioSnapshot.Count>0)&&SpotifyConnectVolume.ValidClientId(SpotifyConnectVolume.DefaultClientId)?Visibility.Visible:Visibility.Collapsed;
+    connectQuick.Content=spotifyConnect.NeedsAuthorization?"Reconnect":"Connect Spotify";
+    // Prefer the local bridge (no network quota or Spotify restart). The saved
+    // official account remains ready as an independent direct fallback.
+    if(directConnected&&!bridgeConnected&&relevant&&!directBusy&&directRequest==null)await spotifyConnect.PollAsync();
+    if(compatibility.IsVisible){
+     bridgeUpdate.Visibility=bridge.HasInstalledExtension?Visibility.Visible:Visibility.Collapsed;
+     spotifyRouteLabel.Text=bridgeConnected?"Spicetify bridge · connected":directConnected&&spotifyConnect.Current!=null?"Spotify Connect · connected":directConnected?"Spotify Connect · "+(spotifyConnect.NeedsAuthorization?"reconnect required":"waiting for device"):allowWindowsSpotify&&audioSnapshot.Count>0?"Windows app-volume fallback":"No direct volume connection";
+     spotifyStatus.Text=spotifyConnect.Status+" · "+bridge.Status+(spotifyDesktopDetected?" · Spotify desktop detected.":"");
+    }
+    if(volumeRow.IsVisible)UpdateVolumeUI();
+   }catch{}finally{spotifyTimerBusy=false;}
   };
   spotifyConnectTimer.Start();window.Closed+=(_,_)=>spotifyConnectTimer.Stop();
 

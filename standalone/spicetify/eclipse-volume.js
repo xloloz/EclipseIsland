@@ -68,10 +68,12 @@
   function track(){return {...metadata,position:position(),duration:P.getDuration()||0,playing:P.isPlaying()};}
   async function poll(){
     let delay=500;
+    const abort=new AbortController();
+    const timeout=setTimeout(()=>abort.abort(),3000);
     try {
-      const response=await fetch("http://127.0.0.1:47831/volume",{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({token,volume:volume(),track:track(),wait:true,last})});
+      const response=await fetch("http://127.0.0.1:47831/volume",{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({token,volume:volume(),track:track(),wait:true,last}),signal:abort.signal});
       if(response.ok){const cmd=await response.json();delay=cmd.fastPoll===true?0:35;if(cmd.id>last){last=cmd.id;switch(cmd.command){case 'next':pending=null;P.next();break;case 'previous':pending=null;if(typeof P.back==='function')P.back();else P.previous();break;case 'toggle':if(typeof P.togglePlay==='function')P.togglePlay();else if(P.isPlaying())P.pause();else P.play();break;case 'seek':{const destination=Math.round(Math.max(0,Math.min(P.getDuration(),cmd.seek)));pending={position:destination,at:performance.now()};try{Promise.resolve(P.seek(destination)).catch(()=>{pending=null;});}catch(e){pending=null;throw e;}break;}case 'volume':case undefined:if(Number.isFinite(cmd.volume)){const value=Math.max(0,Math.min(1,cmd.volume));void writeVolume(value);}break;}}}
-    } catch {}
+    } catch {} finally {clearTimeout(timeout);}
     if(delay===0)void poll();else setTimeout(poll,delay);
   }
   poll();
