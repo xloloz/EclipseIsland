@@ -111,6 +111,31 @@ jobs:
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Smart Recovery test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Smart Recovery test failed, exit $($p.ExitCode)" }
+      - name: Test Spotify-only session selection and bridge isolation
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-spotify-media-test.txt'
+          Remove-Item $report -ErrorAction SilentlyContinue
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--spotify-media-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Spotify media test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Spotify media test failed, exit $($p.ExitCode)" }
+      - name: Test isolated executable and permanent installation
+        shell: pwsh
+        run: |
+          $isolated = Join-Path $env:RUNNER_TEMP 'eclipse-isolated-exe'
+          New-Item -ItemType Directory -Path $isolated -Force | Out-Null
+          Copy-Item ./alpha-output/EclipseIsland.exe (Join-Path $isolated 'EclipseIsland.exe')
+          $exe = Join-Path $isolated 'EclipseIsland.exe'
+          $p = Start-Process $exe -ArgumentList '--smoke-test' -WorkingDirectory $isolated -PassThru
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Isolated EXE smoke test timed out' }
+          if ($p.ExitCode -ne 0) { throw "Isolated EXE failed, exit $($p.ExitCode)" }
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-permanent-installer-test.txt'
+          Remove-Item $report -ErrorAction SilentlyContinue
+          $p = Start-Process $exe -ArgumentList @('--permanent-installer-test', ('"{0}"' -f $report)) -WorkingDirectory $isolated -PassThru
+          if (!$p.WaitForExit(90000)) { $p.Kill(); throw 'Installer test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Installer test failed, exit $($p.ExitCode)" }
       - name: Include optional Spotify bridge setup
         shell: pwsh
         run: Copy-Item standalone/spicetify alpha-output/spicetify -Recurse
@@ -120,13 +145,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.32 smart recovery and validated preference backups'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.33 Spotify-only detection and permanent installer'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.32'
+      BETA_VERSION: '6.1.8.33'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -162,5 +187,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Smart Recovery adds isolated module retries, bounded backoff, validated automatic settings backups and safe-mode UI crash recovery with restart-loop protection. Preferences are restored locally when damaged; corrupt originals are preserved, and stale optional reporting, location and mixer consent is paused. Settings > Recovery includes a simple status card and advanced module details. Preserves signed updates, game profiles, Spotify controls and existing sensor permission requirements. Unsupported hardware is not treated as a fault; a hung native operation is not forcibly restarted. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Roadmap steps 5 and 6: Spotify-only active session selection, event-driven metadata refresh, source-consistent artwork and playback controls, explicit exclusion of other players and unnamed browser sessions. Existing bridge and authorized Spotify Connect volume remain supported; Windows mixer fallback is off unless explicitly enabled. Verified single-executable first-run permanent installation, safe restart, Start menu shortcut and preservation of existing startup opt-in. Existing installations are never overwritten by the copier; updates use the signed manifest and health rollback. Native libraries bundled. License policy unchanged. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }

@@ -42,6 +42,7 @@ internal sealed class SpotifyBridge : IDisposable {
  Track track=new("Spotify","","",0,0,false); string command=""; DateTime commandUntil=DateTime.MinValue; bool supportsPlayback=false; double seek;
  public Track NowPlaying {get{lock(gate)return track;}}
  public bool HasPlayback {get{lock(gate)return (DateTime.UtcNow-seen).TotalSeconds<2&&supportsPlayback;}}
+ public bool TryReadPlayback(out Track snapshot){lock(gate){snapshot=track;return (DateTime.UtcNow-seen).TotalSeconds<2&&supportsPlayback;}}
  public bool Control(string action,double position=0){lock(gate){if((DateTime.UtcNow-seen).TotalSeconds>=2||!supportsPlayback)return false;if(action is not ("next" or "previous" or "toggle" or "seek")||!double.IsFinite(position))return false;command=action;commandUntil=DateTime.UtcNow.AddSeconds(2);seek=Math.Max(0,position);id=Math.Max(id+1,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());SignalCommand();return true;}}
  double actual,target; DateTime volumePendingUntil=DateTime.MinValue; long id=0; DateTime seen=DateTime.MinValue;
  public SpotifyBridge():this(false){}

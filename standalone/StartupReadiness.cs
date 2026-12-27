@@ -8,11 +8,11 @@ internal static class StartupReadiness
         bool changed = false;
         void Default(string key, bool value) { if (prefs.TryAdd(key, value)) changed = true; }
         foreach (var key in new[] { "autoCheck", "autoDownload", "autoInstall", "instantInstall", "pauseGaming",
-            "resourceMonitor", "nativeFps", "smartPerformance", "batterySaver", "gamingReduction", "smartStability", "autoCompatibility", "smartModuleRecovery", "crashRecovery" })
+            "resourceMonitor", "nativeFps", "smartPerformance", "batterySaver", "gamingReduction", "smartStability", "autoCompatibility", "smartModuleRecovery", "crashRecovery", "autoPermanentInstall" })
             Default(key, true);
         // Temperature scans only occur in the Gaming tab. Existing explicit choices are respected.
         if (firstRun) Default("gamingLiveTemperature", true);
-        foreach (var key in new[] { "remoteDiagnostics", "autoCity", "autoWeather", "skiaExperimental" })
+        foreach (var key in new[] { "remoteDiagnostics", "autoCity", "autoWeather", "skiaExperimental", "spotifyWindowsFallback" })
             Default(key, false);
         return changed;
     }
@@ -21,7 +21,7 @@ internal static class StartupReadiness
     {
         var prefs = new Dictionary<string, bool>();
         if (!ApplyDefaults(prefs, true) || !prefs["gamingLiveTemperature"] || !prefs["nativeFps"] ||
-            !prefs["smartPerformance"] || !prefs["autoCompatibility"] || !prefs["smartModuleRecovery"] || !prefs["crashRecovery"] || prefs["remoteDiagnostics"] || prefs["autoCity"])
+            !prefs["smartPerformance"] || !prefs["autoCompatibility"] || !prefs["smartModuleRecovery"] || !prefs["crashRecovery"] || !prefs["autoPermanentInstall"] || prefs["remoteDiagnostics"] || prefs["autoCity"])
             throw new InvalidOperationException("Fresh defaults failed.");
         prefs["gamingLiveTemperature"] = false; prefs["autoCheck"] = false; prefs["resourceMonitor"] = false; prefs["smartModuleRecovery"] = false; prefs["crashRecovery"] = false;
         ApplyDefaults(prefs, false);

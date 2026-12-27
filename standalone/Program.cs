@@ -6,6 +6,9 @@ using System.Windows.Media;
 using Forms = System.Windows.Forms;
 using GameTarget = GameProfilesEngine.Target;
 using RecoveryModule = ModuleRecovery.Module;
+using Windows.Media.Control;
+using System.Linq;
+using System.Collections.Generic;
 internal static class Program {
  [System.Runtime.InteropServices.DllImport("user32.dll")]
  static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
@@ -167,6 +170,8 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length>0&&args[0]=="--cpu-sensor-helper"){Environment.ExitCode=args.Length==3?SensorAccessSession.Worker(args[1],args[2]):2;return;}
+  if(args.Length==2&&args[0]=="--permanent-installer-test"){try{System.IO.File.WriteAllText(args[1],PermanentInstaller.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+  if(args.Length==2&&args[0]=="--spotify-media-test"){try{System.IO.File.WriteAllText(args[1],SpotifyMediaSelection.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--smart-recovery-test"){try{System.IO.File.WriteAllText(args[1],SettingsRecoveryStore.SelfTest()+"\n"+ModuleRecovery.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--game-profiles-test"){try{System.IO.File.WriteAllText(args[1],GameProfilesEngine.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--spotify-audio-test"){try{System.IO.File.WriteAllText(args[1],SpotifyAudioEngine.SelfTest()+"\n"+SpotifyBridge.SelfTest()+"\n"+SpotifyConnectVolume.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -176,7 +181,7 @@ internal static class Program {
   if(args.Length==2&&args[0]=="--gaming-layout-test"){try{System.IO.File.WriteAllText(args[1],GamingDashboard.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--frame-capture-test"){System.IO.File.WriteAllText(args[1],NativeFrameCapture.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--component-sensor-test"){System.IO.File.WriteAllText(args[1],ComponentSensorEngine.IntegrationTest());return;}
-  if(args.Length>=2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
+  if(args.Length>=2&&(args[0]=="--recovered"||args[0]=="--permanent-launch")&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
   if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();ComponentSensorEngine.SelfTest();NativeFrameCapture.SelfTest();var sensorFirst=EclipseSensorEngine.Read();System.Threading.Thread.Sleep(1200);var second=EclipseSensorEngine.Read();if(sensorFirst.FreeRamGb is not double free||free<=0||second.RamPercent is not double ram||ram<0||ram>100||second.CpuPercent is not double cpu||cpu<0||cpu>100)throw new InvalidOperationException("Native sensor smoke test failed");return;}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
@@ -218,6 +223,7 @@ internal static class Program {
   var song=new TextBlock{Text="Spotify",FontSize=18,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextTrimming=TextTrimming.CharacterEllipsis,Width=210};
   var artist=new TextBlock{Foreground=Brushes.Silver,FontSize=14,Width=210,TextTrimming=TextTrimming.CharacterEllipsis};
   var info=new StackPanel{Margin=new Thickness(12,0,0,0),VerticalAlignment=VerticalAlignment.Center};info.Children.Add(song);info.Children.Add(artist);
+  var mediaSourceLabel=new TextBlock{Text="Waiting for Spotify",Foreground=Brushes.Silver,FontSize=11,Width=210,TextTrimming=TextTrimming.CharacterEllipsis};info.Children.Add(mediaSourceLabel);
   var trackRow=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(4,4,4,4)};trackRow.Children.Add(new Border{CornerRadius=new CornerRadius(12),ClipToBounds=true,Child=art});trackRow.Children.Add(info);
   var accent=new SolidColorBrush(Color.FromRgb(30,215,96));
   Color BrightAccent(byte r,byte g,byte b){double max=Math.Max(r,Math.Max(g,b));if(max<1)return Color.FromRgb(180,180,190);double scale=235/max;return Color.FromRgb((byte)Math.Clamp(r*scale,85,255),(byte)Math.Clamp(g*scale,85,255),(byte)Math.Clamp(b*scale,85,255));}
@@ -240,73 +246,131 @@ internal static class Program {
   double pendingSeek=-1;
   var seekTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
   Windows.Media.Control.GlobalSystemMediaTransportControlsSession? nativeSession=null;
-  bool nativeCanSeek=false,nativePlaying=false; double nativePosition=0,nativeDuration=0;
+  bool nativeCanSeek=false,nativePlaying=false,nativeCanToggle=false,nativeCanNext=false,nativeCanPrevious=false; double nativePosition=0,nativeDuration=0;
+  var nativeKind=SpotifyMediaSelection.Kind.None;string nativeSource="",playbackKey="";
+  bool playbackUsesBridge=false;int playbackGeneration=0,seekGeneration=0;
+  void ResetSeek(){seeking=false;pendingSeek=-1;seekUntil=DateTime.MinValue;seekTimer.Stop();playbackGeneration++;}
+  void PlaybackIdentity(bool useBridge,string key){if(playbackUsesBridge!=useBridge||playbackKey!=key){playbackUsesBridge=useBridge;playbackKey=key;ResetSeek();}}
   DateTime nativePositionAt=DateTime.MinValue;
   async System.Threading.Tasks.Task<bool> NativeTransport(string action,double destination=0){
+   if(playbackUsesBridge)return bridge.Control(action,destination);
    var session=nativeSession;if(session==null)return false;
    try{
     return action switch{
-     "next"=>await session.TrySkipNextAsync(),
-     "previous"=>await session.TrySkipPreviousAsync(),
-     "toggle"=>await session.TryTogglePlayPauseAsync(),
+     "next" when nativeCanNext=>await session.TrySkipNextAsync(),
+     "previous" when nativeCanPrevious=>await session.TrySkipPreviousAsync(),
+     "toggle" when nativeCanToggle=>await session.TryTogglePlayPauseAsync(),
      "seek" when nativeCanSeek&&double.IsFinite(destination)=>await session.TryChangePlaybackPositionAsync(TimeSpan.FromMilliseconds(Math.Clamp(destination,0,nativeDuration)).Ticks),
      _=>false};
    }catch{return false;}
   }
   async void FinishSeek(){
-   seekTimer.Stop();if(!seeking)return;seeking=false;double destination=progress.Value;
+   seekTimer.Stop();if(!seeking||seekGeneration!=playbackGeneration){seeking=false;return;}seeking=false;double destination=progress.Value;
    pendingSeek=destination;seekUntil=DateTime.UtcNow.AddSeconds(3);
-   if(bridge.Control("seek",destination))return;
-   if(!await NativeTransport("seek",destination)){pendingSeek=-1;seekUntil=DateTime.MinValue;}
+   int requestGeneration=playbackGeneration;
+   if(!await NativeTransport("seek",destination)&&requestGeneration==playbackGeneration){pendingSeek=-1;seekUntil=DateTime.MinValue;}
   }
-  progress.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>{seeking=true;seekTimer.Start();}),true);
+  progress.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>{seeking=true;seekGeneration=playbackGeneration;seekTimer.Start();}),true);
   progress.ValueChanged+=(_,_)=>{if(seeking&&!updatingProgress)time.Text=TimeSpan.FromMilliseconds(progress.Value).ToString(@"m\:ss")+"   /   "+TimeSpan.FromMilliseconds(progress.Maximum).ToString(@"m\:ss");};
   progress.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>progress.Dispatcher.BeginInvoke(new Action(FinishSeek))),true);
   progress.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,new System.Windows.Controls.Primitives.DragCompletedEventHandler((_,_)=>FinishSeek()),true);
   seekTimer.Tick+=(_,_)=>{if(seeking&&System.Windows.Input.Mouse.LeftButton==System.Windows.Input.MouseButtonState.Released)FinishSeek();};
-  string artUrl="";
-  Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager? mediaManager=null;
+  string artUrl="",bridgeArtKey="";
+  GlobalSystemMediaTransportControlsSessionManager? mediaManager=null;
   string nativeTitle="",nativeArtist="";
-  System.Windows.Media.Imaging.BitmapSource? nativeArt=null;
+  System.Windows.Media.Imaging.BitmapSource? nativeArt=null,bridgeArt=null;
   string nativeKey="";
-  Button? playButton=null;
-  void RenderNativeMedia(){
-   bool available=nativeSession!=null;
-   string title=available&&!string.IsNullOrWhiteSpace(nativeTitle)?nativeTitle:"Spotify";
-   if(song.Text!=title)compactTitle.Text=song.Text=title;if(artist.Text!=nativeArtist)artist.Text=nativeArtist;
-   if(playButton!=null&&displayedPlaying!=nativePlaying){displayedPlaying=nativePlaying;playButton.Content=MediaIcon(0xB3,nativePlaying);}
-   progress.IsEnabled=available&&nativeCanSeek&&nativeDuration>0;
-   progress.ToolTip=progress.IsEnabled?"Seek using Windows media controls.":"Spotify has not exposed a seekable timeline to Windows.";
+  Button? playButton=null,previousButton=null,nextButton=null;
+  void ApplyMediaArt(System.Windows.Media.Imaging.BitmapSource? image){
+   if(art.Source==image)return;art.Source=compactArt.Source=image;
+   if(image==null){accent.Color=Color.FromRgb(30,215,96);return;}
+   void Tint(){if(art.Source!=image)return;try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(image,new ScaleTransform(1.0/image.PixelWidth,1.0/image.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}
+   if(image is System.Windows.Media.Imaging.BitmapImage bitmap&&bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();
+  }
+  void RenderTimeline(double position,double duration,bool canSeek){
+   progress.IsEnabled=canSeek&&duration>0;
+   progress.ToolTip=progress.IsEnabled?"Seek in the selected Spotify session.":"This Spotify session has not exposed a seekable timeline.";
    if(!progress.IsVisible||seeking||progress.IsMouseCaptureWithin)return;
-   double elapsed=nativePlaying?Math.Clamp((DateTime.UtcNow-nativePositionAt).TotalMilliseconds,0,5000):0;
-   double position=Math.Clamp(nativePosition+elapsed,0,Math.Max(0,nativeDuration));
+   position=Math.Clamp(position,0,Math.Max(0,duration));
    if(pendingSeek>=0&&(Math.Abs(position-pendingSeek)<1500||DateTime.UtcNow>=seekUntil)){pendingSeek=-1;seekUntil=DateTime.MinValue;}
    if(DateTime.UtcNow<seekUntil)return;
-   updatingProgress=true;try{progress.Maximum=Math.Max(1,nativeDuration);progress.Value=position;}finally{updatingProgress=false;}
-   time.Text=nativeDuration>0?TimeSpan.FromMilliseconds(position).ToString(@"m\:ss")+"   /   "+TimeSpan.FromMilliseconds(nativeDuration).ToString(@"m\:ss"):"Timeline unavailable";
+   updatingProgress=true;try{progress.Maximum=Math.Max(1,duration);progress.Value=position;}finally{updatingProgress=false;}
+   time.Text=duration>0?TimeSpan.FromMilliseconds(position).ToString(@"m\:ss")+"   /   "+TimeSpan.FromMilliseconds(duration).ToString(@"m\:ss"):"Timeline unavailable";
+  }
+  void RenderPlayback(){
+   bool bridgeReady=bridge.TryReadPlayback(out var track);
+   bool useBridge=SpotifyMediaSelection.PreferBridge(bridgeReady,track.Playing,nativeKind,nativePlaying);
+   bool available=useBridge||nativeSession!=null;
+   string title=useBridge?track.Title:nativeTitle,by=useBridge?track.Artist:nativeArtist;
+   bool playing=useBridge?track.Playing:nativePlaying;
+   string key=useBridge?"bridge|"+title+"|"+by:nativeKey;
+   PlaybackIdentity(useBridge,key);
+   string shown=string.IsNullOrWhiteSpace(title)?"Spotify":title;
+   if(song.Text!=shown)compactTitle.Text=song.Text=shown;if(artist.Text!=by)artist.Text=by;
+   mediaSourceLabel.Text=useBridge?"Spotify · desktop bridge":nativeKind==SpotifyMediaSelection.Kind.Desktop?"Spotify · desktop":nativeKind==SpotifyMediaSelection.Kind.NamedSpotify?"Spotify · identified session":"Waiting for Spotify";
+   if(playButton!=null){playButton.IsEnabled=available&&(useBridge||nativeCanToggle);if(displayedPlaying!=playing){displayedPlaying=playing;playButton.Content=MediaIcon(0xB3,playing);}}
+   if(previousButton!=null)previousButton.IsEnabled=available&&(useBridge||nativeCanPrevious);
+   if(nextButton!=null)nextButton.IsEnabled=available&&(useBridge||nativeCanNext);
+   if(useBridge){
+    string currentArtKey=title+"|"+by;
+    if(currentArtKey!=bridgeArtKey||track.Art!=artUrl){bridgeArtKey=currentArtKey;artUrl=track.Art;bridgeArt=null;
+     if(Uri.TryCreate(track.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){
+      try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();bridgeArt=bitmap;}catch{}}
+    }
+    bool matches=SpotifyMediaSelection.SameTrack(title,by,nativeTitle,nativeArtist);
+    ApplyMediaArt(matches&&nativeArt!=null?nativeArt:bridgeArt);
+    RenderTimeline(track.Position,track.Duration,track.Duration>0);
+   }else{
+    ApplyMediaArt(nativeArt);
+    double elapsed=nativePlaying?Math.Clamp((DateTime.UtcNow-nativePositionAt).TotalMilliseconds,0,5000):0;
+    RenderTimeline(nativePosition+elapsed,nativeDuration,available&&nativeCanSeek);
+   }
   }
   var metadataTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
-  bool metadataBusy=false;
-  metadataTimer.Tick+=async (_,_)=>{if(metadataBusy||!window.IsVisible||!moduleRecovery.Begin(RecoveryModule.Media,autoModuleRecovery))return;metadataBusy=true;try{
-   mediaManager??=await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-   var session=System.Linq.Enumerable.FirstOrDefault(mediaManager.GetSessions(),s=>s.SourceAppUserModelId.Contains("Spotify",StringComparison.OrdinalIgnoreCase));
-   nativeSession=session;
-   if(session==null){nativeTitle=nativeArtist=nativeKey="";nativeArt=null;nativeCanSeek=nativePlaying=false;nativePosition=nativeDuration=0;if(!bridge.HasPlayback){art.Source=compactArt.Source=null;RenderNativeMedia();}moduleRecovery.Success(RecoveryModule.Media,"Waiting for Spotify");return;}
-   var playback=session.GetPlaybackInfo();var times=session.GetTimelineProperties();
-   nativePlaying=playback.PlaybackStatus==Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-   nativeCanSeek=playback.Controls.IsPlaybackPositionEnabled;
-   nativeDuration=Math.Clamp(times.EndTime.TotalMilliseconds,0,604800000);
-   nativePosition=Math.Clamp(times.Position.TotalMilliseconds,0,nativeDuration);
-   if(nativePlaying&&times.LastUpdatedTime!=DateTimeOffset.MinValue)nativePosition=Math.Clamp(nativePosition+Math.Clamp((DateTimeOffset.UtcNow-times.LastUpdatedTime).TotalMilliseconds,0,5000),0,nativeDuration);
-   nativePositionAt=DateTime.UtcNow;
-   var props=await session.TryGetMediaPropertiesAsync();nativeTitle=props.Title??"";nativeArtist=props.Artist??"";
-   var key=nativeTitle+"|"+nativeArtist+"|"+props.AlbumTitle;
-   if(key!=nativeKey){nativeKey=key;nativeArt=null;if(props.Thumbnail!=null){using var stream=await props.Thumbnail.OpenReadAsync();using var input=System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(stream);var bmp=new System.Windows.Media.Imaging.BitmapImage();bmp.BeginInit();bmp.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;bmp.DecodePixelWidth=96;bmp.StreamSource=input;bmp.EndInit();bmp.Freeze();nativeArt=bmp;}}
-   if(nativeArt!=null&&art.Source!=nativeArt){art.Source=compactArt.Source=nativeArt;try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(nativeArt,new ScaleTransform(1.0/nativeArt.PixelWidth,1.0/nativeArt.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}
-   moduleRecovery.Success(RecoveryModule.Media,"Media session read");
-  }catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Media,ex);if(autoModuleRecovery){mediaManager=null;nativeKey="";nativeArt=null;}nativeSession=null;nativeCanSeek=nativePlaying=false;nativePosition=nativeDuration=0;nativeTitle=nativeArtist="";}finally{metadataBusy=false;moduleRecovery.End(RecoveryModule.Media);}};
-  metadataTimer.Start();
-  window.Closed+=(_,_)=>metadataTimer.Stop();
+  bool metadataBusy=false;long lastMetadataStart=-10000;int mediaRefreshQueued=0;
+  void RequestMediaRefresh(){
+   if(window.Dispatcher.HasShutdownStarted||System.Threading.Interlocked.Exchange(ref mediaRefreshQueued,1)!=0)return;
+   try{window.Dispatcher.BeginInvoke(new Action(()=>{System.Threading.Interlocked.Exchange(ref mediaRefreshQueued,0);RefreshMetadata();}),System.Windows.Threading.DispatcherPriority.Background);}
+   catch{System.Threading.Interlocked.Exchange(ref mediaRefreshQueued,0);}
+  }
+  void MediaChanged(object sender,object args)=>RequestMediaRefresh();
+  void DetachNative(){if(nativeSession!=null){try{nativeSession.MediaPropertiesChanged-=MediaChanged;nativeSession.PlaybackInfoChanged-=MediaChanged;}catch{}}nativeSession=null;}
+  void ClearNative(){DetachNative();nativeKind=SpotifyMediaSelection.Kind.None;nativeSource=nativeKey=nativeTitle=nativeArtist="";nativeArt=null;nativeCanSeek=nativePlaying=nativeCanToggle=nativeCanNext=nativeCanPrevious=false;nativePosition=nativeDuration=0;}
+  void DetachManager(){if(mediaManager!=null){try{mediaManager.SessionsChanged-=MediaChanged;mediaManager.CurrentSessionChanged-=MediaChanged;}catch{}}mediaManager=null;}
+  async void RefreshMetadata(){
+   if(metadataBusy||!window.IsVisible||Environment.TickCount64-lastMetadataStart<Math.Min(500,metadataTimer.Interval.TotalMilliseconds/2)||!moduleRecovery.Begin(RecoveryModule.Media,autoModuleRecovery))return;
+   metadataBusy=true;lastMetadataStart=Environment.TickCount64;
+   try{
+    if(mediaManager==null){mediaManager=await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();mediaManager.SessionsChanged+=MediaChanged;mediaManager.CurrentSessionChanged+=MediaChanged;}
+    var sessions=mediaManager.GetSessions().Where(x=>SpotifyMediaSelection.Identify(x.SourceAppUserModelId)!=SpotifyMediaSelection.Kind.None).ToArray();
+    var current=mediaManager.GetCurrentSession();
+    bool IsMatch(GlobalSystemMediaTransportControlsSession item,GlobalSystemMediaTransportControlsSession? other)=>other!=null&&(item.Equals(other)||(string.Equals(item.SourceAppUserModelId,other.SourceAppUserModelId,StringComparison.OrdinalIgnoreCase)&&sessions.Count(x=>string.Equals(x.SourceAppUserModelId,item.SourceAppUserModelId,StringComparison.OrdinalIgnoreCase))==1));
+    var candidates=new List<SpotifyMediaSelection.Candidate>();var usable=new List<GlobalSystemMediaTransportControlsSession>();var playbacks=new List<GlobalSystemMediaTransportControlsSessionPlaybackInfo>();Exception? probeError=null;
+    foreach(var item in sessions){try{var playback=item.GetPlaybackInfo();if(playback.PlaybackStatus==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)continue;usable.Add(item);playbacks.Add(playback);candidates.Add(new(item.SourceAppUserModelId,playback.PlaybackStatus==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,IsMatch(item,current),IsMatch(item,nativeSession)));}catch(Exception ex){probeError=ex;}}
+    int index=SpotifyMediaSelection.Pick(candidates);
+    if(index<0){if(probeError!=null)throw probeError;ClearNative();RenderPlayback();moduleRecovery.Success(RecoveryModule.Media,"Waiting for Spotify");return;}
+    var session=usable[index];var playbackInfo=playbacks[index];
+    bool same=IsMatch(session,nativeSession);
+    if(!same){ClearNative();RenderPlayback();}
+    if(nativeSession==null||!nativeSession.Equals(session)){DetachNative();nativeSession=session;nativeSession.MediaPropertiesChanged+=MediaChanged;nativeSession.PlaybackInfoChanged+=MediaChanged;}
+    nativeSource=session.SourceAppUserModelId;nativeKind=SpotifyMediaSelection.Identify(nativeSource);
+    var times=session.GetTimelineProperties();
+    nativePlaying=playbackInfo.PlaybackStatus==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+    nativeCanSeek=playbackInfo.Controls.IsPlaybackPositionEnabled;nativeCanToggle=playbackInfo.Controls.IsPlayPauseToggleEnabled;nativeCanNext=playbackInfo.Controls.IsNextEnabled;nativeCanPrevious=playbackInfo.Controls.IsPreviousEnabled;
+    nativeDuration=Math.Clamp(times.EndTime.TotalMilliseconds,0,604800000);
+    nativePosition=Math.Clamp(times.Position.TotalMilliseconds,0,nativeDuration);
+    if(nativePlaying&&times.LastUpdatedTime!=DateTimeOffset.MinValue)nativePosition=Math.Clamp(nativePosition+Math.Clamp((DateTimeOffset.UtcNow-times.LastUpdatedTime).TotalMilliseconds,0,5000),0,nativeDuration);
+    nativePositionAt=DateTime.UtcNow;
+    var props=await session.TryGetMediaPropertiesAsync();nativeTitle=props.Title??"";nativeArtist=props.Artist??"";
+    var key=nativeSource+"|"+nativeTitle+"|"+nativeArtist+"|"+props.AlbumTitle;
+    if(key!=nativeKey){nativeKey=key;nativeArt=null;RenderPlayback();if(props.Thumbnail!=null){try{using var stream=await props.Thumbnail.OpenReadAsync();using var input=System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(stream);var bmp=new System.Windows.Media.Imaging.BitmapImage();bmp.BeginInit();bmp.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;bmp.DecodePixelWidth=96;bmp.StreamSource=input;bmp.EndInit();bmp.Freeze();nativeArt=bmp;}catch{}}}
+    RenderPlayback();moduleRecovery.Success(RecoveryModule.Media,"Spotify session read");
+   }catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Media,ex);ClearNative();if(autoModuleRecovery)DetachManager();RenderPlayback();}
+   finally{metadataBusy=false;moduleRecovery.End(RecoveryModule.Media);}
+  }
+  metadataTimer.Tick+=(_,_)=>RefreshMetadata();
+  metadataTimer.Start();window.Loaded+=(_,_)=>RefreshMetadata();
+  window.Closed+=(_,_)=>{metadataTimer.Stop();DetachNative();DetachManager();};
   void Round(Button b,bool primary=false){
    var template=new ControlTemplate(typeof(Button));
    var border=new FrameworkElementFactory(typeof(Border));border.SetValue(Border.CornerRadiusProperty,new CornerRadius(22));border.SetValue(Border.BackgroundProperty,primary?Brushes.White:new SolidColorBrush(Color.FromRgb(36,36,40)));
@@ -326,7 +390,7 @@ internal static class Program {
   var mediaPanel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, Opacity=0, IsHitTestVisible=false };
   foreach(var item in new (string label,byte key)[]{("⏮",0xB1),("▶ / Ⅱ",0xB3),("⏭",0xB0)}) {
    var control=new Button { Content=item.label, Foreground=Brushes.White, Background=new SolidColorBrush(Color.FromRgb(42,42,48)), BorderThickness=new Thickness(0), Margin=new Thickness(3), Padding=new Thickness(8) };
-   byte key=item.key; Round(control,key==0xB3);control.Content=MediaIcon(key);if(key==0xB3){playButton=control;} control.Click+=async (_,_)=>{string action=key==0xB1?"previous":key==0xB0?"next":"toggle";if(!bridge.Control(action))await NativeTransport(action);}; mediaPanel.Children.Add(control);
+   byte key=item.key; Round(control,key==0xB3);control.Content=MediaIcon(key);if(key==0xB3)playButton=control;else if(key==0xB1)previousButton=control;else nextButton=control;control.IsEnabled=false; control.Click+=async (_,_)=>{string action=key==0xB1?"previous":key==0xB0?"next":"toggle";await NativeTransport(action);}; mediaPanel.Children.Add(control);
   }
   
   var volume=new Slider { Minimum=0,Maximum=100,Width=220,Margin=new Thickness(8),Foreground=new SolidColorBrush(Color.FromRgb(30,215,96)),IsMoveToPointEnabled=true };
@@ -338,7 +402,7 @@ internal static class Program {
 
   using var spotifyConnect=new SpotifyConnectVolume();
   var spotifyAudio=new SpotifyAudioEngine();
-  bool allowWindowsSpotify=true;
+  bool allowWindowsSpotify=false;
   SpotifyAudioEngine.Request? directRequest=null;string? directDevice=null;bool directBusy=false;long lastDirectDispatch=-10000;bool directRelease=false;
   var audioSnapshot=new SpotifyAudioEngine.Snapshot(0,0,false,0);
   var volumeRoute=SpotifyAudioEngine.Route.None;
@@ -348,7 +412,7 @@ internal static class Program {
   volume.IsEnabled=false;
   void UpdateVolumeUI(){
    bool linked=bridge.Read(out double v);
-   var route=SpotifyAudioEngine.SelectRoute(linked,audioSnapshot.Count,spotifyConnect.Configured,spotifyConnect.Current!=null,allowWindowsSpotify);
+   var route=nativeKind==SpotifyMediaSelection.Kind.NamedSpotify&&!playbackUsesBridge?SpotifyAudioEngine.Route.None:SpotifyAudioEngine.SelectRoute(linked,audioSnapshot.Count,spotifyConnect.Configured,spotifyConnect.Current!=null,allowWindowsSpotify);
    if(route!=volumeRoute){queuedVolume=null;directRequest=null;directDevice=null;volumeUntil=DateTime.MinValue;volumeRoute=route;}
    volume.IsEnabled=route!=SpotifyAudioEngine.Route.None;
    volume.ToolTip=route switch{
@@ -356,7 +420,7 @@ internal static class Program {
     SpotifyAudioEngine.Route.Direct=>"Official Spotify Connect volume · "+spotifyConnect.Status,
     SpotifyAudioEngine.Route.Windows=>"Spotify Windows app volume · independent of Spotify internal slider. Windows mute is preserved.",
     _=>spotifyConnect.Configured?spotifyConnect.Status:allowWindowsSpotify?"Play audio in Spotify to create a Windows audio session.":"Connect Spotify in Control Center → Permissions for direct volume."};
-   if(route==SpotifyAudioEngine.Route.None){volumeText.Text=spotifyConnect.Configured?"Spotify unavailable":allowWindowsSpotify?"Open Spotify":"Connect Spotify";return;}
+   if(route==SpotifyAudioEngine.Route.None){volumeText.Text=nativeKind==SpotifyMediaSelection.Kind.NamedSpotify&&!playbackUsesBridge?"Volume in Spotify player":spotifyConnect.Configured?"Spotify unavailable":allowWindowsSpotify?"Open Spotify":"Connect Spotify";return;}
    if(volume.IsMouseCaptureWithin||queuedVolume!=null||directRequest!=null||nativeWriteBusy||directBusy||DateTime.UtcNow<volumeUntil)return;
    double actual=route==SpotifyAudioEngine.Route.Bridge?v:route==SpotifyAudioEngine.Route.Direct?(spotifyConnect.Current?.Volume??0)/100d:audioSnapshot.Volume;
    syncing=true;try{
@@ -410,7 +474,7 @@ internal static class Program {
     catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Audio,ex);audioSnapshot=new SpotifyAudioEngine.Snapshot(0,0,false,0);queuedVolume=null;}
     finally{moduleRecovery.End(RecoveryModule.Audio);}
    }
-   targetLevel=audioSnapshot.Peak;bool linked=bridge.Read(out double spotifyVolume);if(linked&&bridge.HasPlayback){var t=bridge.NowPlaying;progress.IsEnabled=t.Duration>0;progress.ToolTip="Seek using Spotify internal controls.";if(pendingSeek>=0&&(Math.Abs(t.Position-pendingSeek)<1500||DateTime.UtcNow>=seekUntil)){pendingSeek=-1;seekUntil=DateTime.MinValue;}string displayTitle=string.IsNullOrWhiteSpace(nativeTitle)?t.Title:nativeTitle;string displayArtist=string.IsNullOrWhiteSpace(nativeArtist)?t.Artist:nativeArtist;if(song.Text!=displayTitle)compactTitle.Text=song.Text=displayTitle;if(artist.Text!=displayArtist)artist.Text=displayArtist;if(playButton!=null&&displayedPlaying!=t.Playing){displayedPlaying=t.Playing;playButton.Content=MediaIcon(0xB3,t.Playing);}if(progress.IsVisible&&!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(time.IsVisible&&!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(nativeArt==null&&t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;void Tint(){try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(bitmap,new ScaleTransform(1.0/bitmap.PixelWidth,1.0/bitmap.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}if(bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();}catch{}}}if(!bridge.HasPlayback)RenderNativeMedia();UpdateVolumeUI();}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
+   targetLevel=audioSnapshot.Peak;RenderPlayback();UpdateVolumeUI();}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
   audioTimer.Start();
   var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=32,Visibility=Visibility.Collapsed};
   var settingsSurface=new SolidColorBrush(Color.FromRgb(15,17,23));
@@ -442,6 +506,28 @@ internal static class Program {
   var settingsLoadNotice=new TextBlock{Text=settingsLoad.Status,Foreground=settingsAccent,FontSize=12,TextWrapping=TextWrapping.Wrap,Visibility=settingsLoad.Recovered?Visibility.Visible:Visibility.Collapsed};
   bool SavePrefs(){var result=settingsStore.Save(prefs);settingsBackupStatus.Text=result.Status;if(!result.Saved)updateStatus.Text=result.Status;return result.Saved;}
   if(defaultsChanged||settingsLoad.NeedsSave)SavePrefs();
+  string permanentInstallStatus="Permanent installation: "+installFolder;
+  bool permanentLaunchRequested=false;
+  bool LaunchPermanent(PermanentInstaller.Result result){
+   permanentInstallStatus=result.Status;
+   if(result.LaunchPath==null)return false;
+   var source=Environment.ProcessPath??throw new InvalidOperationException();
+   var launch=new System.Diagnostics.ProcessStartInfo(result.LaunchPath){UseShellExecute=false,WorkingDirectory=installFolder};
+   launch.ArgumentList.Add("--permanent-launch");launch.ArgumentList.Add(Environment.ProcessId.ToString());
+   using var child=System.Diagnostics.Process.Start(launch);
+   if(child==null){permanentInstallStatus="Verified copy saved; open the permanent installation to continue.";return false;}
+   PermanentInstaller.RepairStartup(source,result.LaunchPath);
+   permanentLaunchRequested=true;return true;
+  }
+  if(Enabled("autoPermanentInstall")&&!Array.Exists(args,a=>a=="--permanent-launch"||a=="--recovered"||a=="--update-health"||a=="--safe-mode"||a=="--smoke-test")){
+   try{if(!string.Equals(Environment.ProcessPath,System.IO.Path.Combine(installFolder,"EclipseIsland.exe"),StringComparison.OrdinalIgnoreCase)&&(!Enabled("pauseGaming")||!GameRunning())){
+    if(LaunchPermanent(PermanentInstaller.Prepare(Environment.ProcessPath!,installFolder))){app.Shutdown();return;}
+   }}catch{permanentInstallStatus="Automatic installation deferred; existing files preserved.";}
+  }
+  if(string.Equals(Environment.ProcessPath,System.IO.Path.Combine(installFolder,"EclipseIsland.exe"),StringComparison.OrdinalIgnoreCase)){
+   permanentInstallStatus="Installed permanently · automatic signed updates ready";
+   window.Loaded+=(_,_)=>{_ = System.Threading.Tasks.Task.Run(()=>PermanentInstaller.EnsureShortcut(Environment.ProcessPath!));};
+  }
   Action? refreshBudget=null;
   var options=new StackPanel();
   bool manualSafeMode=Array.Exists(args,a=>a=="--safe-mode");
@@ -531,7 +617,7 @@ internal static class Program {
   }
   checkAccess.Click+=async (_,_)=>await CheckAccess();
   Option("autoCompatibility","Run setup checks automatically",readinessPanel);
-  allowWindowsSpotify=!prefs.TryGetValue("spotifyWindowsFallback",out bool allowFallback)||allowFallback;
+  allowWindowsSpotify=prefs.TryGetValue("spotifyWindowsFallback",out bool allowFallback)&&allowFallback;
   var spotifySection=new StackPanel();
   spotifySection.Children.Add(SettingsHeading("Spotify volume"));
   spotifySection.Children.Add(new TextBlock{Text="Control Spotify directly with an existing bridge or an authorized Premium account. Direct control does not use the Windows mixer.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)});
@@ -712,20 +798,18 @@ internal static class Program {
   var openSettings=new Button{Content="Open settings folder",Width=170,Margin=new Thickness(0,4,0,4)};Round(openSettings);recovery.Children.Add(openSettings);
   openSettings.Click+=(_,_)=>{try{var folder=System.IO.Path.GetDirectoryName(prefPath)!;System.IO.Directory.CreateDirectory(folder);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder){UseShellExecute=true});}catch{recoveryStatus.Text="Could not open folder.";}};
   var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(readinessSummary);generalSection.Children.Add(actions);
-  var installInfo=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Text="Permanent installation: "+installFolder};generalSection.Children.Add(installInfo);
+  var installInfo=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Text=permanentInstallStatus};generalSection.Children.Add(installInfo);
   var migrateButton=new Button{Content="Install to permanent folder",Width=240,Margin=new Thickness(0,4,0,4)};Round(migrateButton);generalSection.Children.Add(migrateButton);
-  migrateButton.Click+=(_,_)=>{try{
-   var source=Environment.ProcessPath??throw new InvalidOperationException();
-   var destination=System.IO.Path.Combine(installFolder,"EclipseIsland.exe");
-   if(string.Equals(source,destination,StringComparison.OrdinalIgnoreCase)){installInfo.Text="Already installed permanently.";return;}
-   if(System.IO.Directory.Exists(installFolder)&&System.IO.Directory.GetFileSystemEntries(installFolder).Length>0){installInfo.Text="Permanent folder already contains files. Open it and verify the existing installation first.";return;}
-   System.IO.Directory.CreateDirectory(installFolder);
-   System.IO.File.Copy(source,destination,false);
-   var sourceFolder=System.IO.Path.GetDirectoryName(source)!;
-   foreach(var file in System.IO.Directory.EnumerateFiles(sourceFolder,"*.dll")){if((System.IO.File.GetAttributes(file)&System.IO.FileAttributes.ReparsePoint)==0)System.IO.File.Copy(file,System.IO.Path.Combine(installFolder,System.IO.Path.GetFileName(file)),false);}
-   installInfo.Text="Copied. Exit Eclipse, then launch EclipseIsland.exe from the permanent folder. Verify it works before cleaning downloads.";
-   System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(installFolder){UseShellExecute=true});
-  }catch{installInfo.Text="Installation copy failed. Existing files were not deleted.";}};
+  migrateButton.Click+=async (_,_)=>{
+   if(permanentLaunchRequested||installing||checkingUpdate||readyPath!=null)return;
+   installing=true;migrateButton.IsEnabled=false;
+   try{var result=await System.Threading.Tasks.Task.Run(()=>PermanentInstaller.Prepare(Environment.ProcessPath!,installFolder));
+    if(result.LaunchPath!=null&&stopSensorForUpdate!=null&&!await stopSensorForUpdate()){installInfo.Text="Close the CPU sensor helper before restarting.";return;}
+    if(LaunchPermanent(result)){app.Shutdown();return;}installInfo.Text=permanentInstallStatus;
+   }catch{installInfo.Text="Installation failed. Existing files were not replaced.";}finally{installing=false;migrateButton.IsEnabled=true;}
+  };
+  var autoPermanentOption=new CheckBox{Content="Automatically set up the permanent installation",Foreground=Brushes.White,IsChecked=Enabled("autoPermanentInstall")};
+  autoPermanentOption.Click+=(_,_)=>{prefs["autoPermanentInstall"]=autoPermanentOption.IsChecked==true;SavePrefs();};
   var cleanButton=new Button{Content="Review old downloaded copies",Width=240,Margin=new Thickness(0,4,0,4)};Round(cleanButton);generalSection.Children.Add(cleanButton);
   cleanButton.Click+=(_,_)=>{try{
    var running=Environment.ProcessPath??"";
@@ -1354,7 +1438,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   generalSection.Children.Add(GroupCard("Your Eclipse","Live status and automatic setup.",readinessSummary,gameStatus,actions));
   generalSection.Children.Add(GroupCard("Startup",null,startupToggle,startupStatus,FindText(generalOld,"Startup delay"),delayPicker));
   generalSection.Children.Add(GroupCard("Position & behavior",null,dragOption,snapOption,resetPosition));
-  generalSection.Children.Add(GroupCard("Installation",null,Advanced("Permanent installation & old copies",installInfo,Actions(migrateButton,cleanButton))));
+  generalSection.Children.Add(GroupCard("Installation",null,installInfo,autoPermanentOption,Advanced("Permanent installation & old copies",Actions(migrateButton,cleanButton))));
   var remainingGeneral=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(Unplaced(generalOld),x=>x!=crashToggle));
   if(remainingGeneral.Length>0)generalSection.Children.Add(GroupCard("Additional preferences",null,remainingGeneral));
 
