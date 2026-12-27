@@ -25,6 +25,7 @@ internal sealed class SpotifyConnectVolume : IDisposable
     private string accessToken = "";
     private DateTime expires, nextPoll, blockedUntil;
     private Device? device;
+    private long verifiedAt=long.MinValue;
     internal bool Configured => account != null;
     internal string ClientId => account?.ClientId ?? DefaultClientId;
     internal string DeviceName => account?.DeviceName ?? Environment.MachineName;
@@ -194,6 +195,7 @@ internal sealed class SpotifyConnectVolume : IDisposable
         if (!await CheckResponse(response, ct)) return false;
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         device = ChooseDevice(json.RootElement, account!.DeviceName);
+        verifiedAt=Environment.TickCount64;
         Status = device == null ? "Play Spotify on the configured PC; device must expose volume control." : $"Direct Spotify volume · {device.Name}";
         return device != null;
     }
@@ -210,13 +212,15 @@ internal sealed class SpotifyConnectVolume : IDisposable
         if (!Configured || DateTime.UtcNow < blockedUntil || !await serial.WaitAsync(TimeSpan.FromSeconds(2), stop.Token)) return false;
         try
         {
-            // Verify the selected active desktop before sending its explicit ID.
-            if (!Configured || DateTime.UtcNow < blockedUntil || Environment.TickCount64-requestedAt>3500 || !await ReadDevice(stop.Token) || device?.Id != expectedDevice || Environment.TickCount64-requestedAt>3500) return false;
+            // Reuse only a recent, exact active desktop verification. Refresh stale devices.
+            if (!Configured || DateTime.UtcNow < blockedUntil || Environment.TickCount64-requestedAt>3500 || device?.Id!=expectedDevice) return false;
+            if (Environment.TickCount64-verifiedAt>12000 && !await ReadDevice(stop.Token)) return false;
+            if (device?.Id!=expectedDevice || Environment.TickCount64-requestedAt>3500) return false;
             using var response = await Send(HttpMethod.Put, $"me/player/volume?volume_percent={Math.Clamp(volume,0,100)}&device_id={Uri.EscapeDataString(expectedDevice)}", stop.Token);
             if (!await CheckResponse(response, stop.Token)) return false;
             // Confirm through the subsequent official read; do not claim device
             // volume changed based solely on a successful command response.
-            nextPoll = DateTime.UtcNow.AddSeconds(2);
+            nextPoll = DateTime.UtcNow.AddMilliseconds(650);
             Status = "Spotify volume command sent; waiting for confirmation.";
             return true;
         }

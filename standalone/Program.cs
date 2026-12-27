@@ -334,7 +334,7 @@ internal static class Program {
   using var spotifyConnect=new SpotifyConnectVolume();
   var spotifyAudio=new SpotifyAudioEngine();
   bool allowWindowsSpotify=true;
-  SpotifyAudioEngine.Request? directRequest=null;string? directDevice=null;bool directBusy=false;
+  SpotifyAudioEngine.Request? directRequest=null;string? directDevice=null;bool directBusy=false;long lastDirectDispatch=-10000;bool directRelease=false;
   var audioSnapshot=new SpotifyAudioEngine.Snapshot(0,0,false,0);
   var volumeRoute=SpotifyAudioEngine.Route.None;
   SpotifyAudioEngine.Request? queuedVolume=null;
@@ -363,10 +363,10 @@ internal static class Program {
   volumeSyncTimer.Tick+=async (_,_)=>{
    if(!window.IsVisible)return;
    if(volumeRow.IsVisible)UpdateVolumeUI();
-   if(!directBusy&&directRequest is SpotifyAudioEngine.Request direct&&directDevice is string target&&!volume.IsMouseCaptureWithin&&Environment.TickCount64-direct.Created>=350){
-    directRequest=null;directDevice=null;
+   if(!directBusy&&directRequest is SpotifyAudioEngine.Request direct&&directDevice is string target&&(directRelease||Environment.TickCount64-lastDirectDispatch>=(volume.IsMouseCaptureWithin?450:120))){
+    directRequest=null;directDevice=null;directRelease=false;lastDirectDispatch=Environment.TickCount64;
     if(volumeRoute==SpotifyAudioEngine.Route.Direct&&Environment.TickCount64-direct.Created<=3000&&spotifyConnect.Current?.Id==target){
-     directBusy=true;try{bool sent=await spotifyConnect.SetVolumeAsync((int)Math.Round(direct.Value*100),target,direct.Created);volumeUntil=sent?DateTime.UtcNow.AddSeconds(3):DateTime.MinValue;if(!sent)volumeText.Text="Spotify unavailable";}finally{directBusy=false;}
+     directBusy=true;try{bool sent=await spotifyConnect.SetVolumeAsync((int)Math.Round(direct.Value*100),target,direct.Created);volumeUntil=sent?DateTime.UtcNow.AddMilliseconds(1200):DateTime.MinValue;if(!sent)volumeText.Text="Spotify unavailable";}finally{directBusy=false;}
     }
    }
    if(nativeWriteBusy||queuedVolume is not SpotifyAudioEngine.Request request)return;
@@ -394,6 +394,7 @@ internal static class Program {
    }else return;
    volumeText.Text=(volumeRoute==SpotifyAudioEngine.Route.Windows?(audioSnapshot.Muted?"Muted":"Windows"):"Spotify")+$" · {volume.Value:0}%";
   };
+  volume.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent,new System.Windows.Input.MouseButtonEventHandler((_,_)=>{if(directRequest!=null)directRelease=true;}),true);
   volume.PreviewMouseWheel+=(_,e)=>{if(volume.IsEnabled)volume.Value=Math.Clamp(volume.Value+(e.Delta>0?2:-2),0,100);e.Handled=true;};
   var audioTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(180) };
   double level=0,targetLevel=0;
@@ -403,8 +404,15 @@ internal static class Program {
    targetLevel=audioSnapshot.Peak;bool linked=bridge.Read(out double spotifyVolume);if(linked&&bridge.HasPlayback){var t=bridge.NowPlaying;progress.IsEnabled=t.Duration>0;progress.ToolTip="Seek using Spotify internal controls.";if(pendingSeek>=0&&(Math.Abs(t.Position-pendingSeek)<1500||DateTime.UtcNow>=seekUntil)){pendingSeek=-1;seekUntil=DateTime.MinValue;}string displayTitle=string.IsNullOrWhiteSpace(nativeTitle)?t.Title:nativeTitle;string displayArtist=string.IsNullOrWhiteSpace(nativeArtist)?t.Artist:nativeArtist;if(song.Text!=displayTitle)compactTitle.Text=song.Text=displayTitle;if(artist.Text!=displayArtist)artist.Text=displayArtist;if(playButton!=null&&displayedPlaying!=t.Playing){displayedPlaying=t.Playing;playButton.Content=MediaIcon(0xB3,t.Playing);}if(progress.IsVisible&&!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(time.IsVisible&&!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(nativeArt==null&&t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;void Tint(){try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(bitmap,new ScaleTransform(1.0/bitmap.PixelWidth,1.0/bitmap.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}if(bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();}catch{}}}if(!bridge.HasPlayback)RenderNativeMedia();UpdateVolumeUI();}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
   audioTimer.Start();
   var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=32,Visibility=Visibility.Collapsed};
-  var settingsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(18,4,18,10)};
-  var settingsLabel=new TextBlock{Text="Eclipse Island",Foreground=Brushes.White,FontSize=18,Margin=new Thickness(0,0,0,12)};
+  var settingsSurface=new SolidColorBrush(Color.FromRgb(17,19,27));
+  var settingsCard=new SolidColorBrush(Color.FromRgb(28,31,43));
+  var settingsEdge=new SolidColorBrush(Color.FromRgb(43,47,63));
+  var settingsAccent=new SolidColorBrush(Color.FromRgb(181,169,255));
+  double settingsWidth=Math.Min(860,Math.Max(620,SystemParameters.WorkArea.Width-24));
+  double settingsHeight=Math.Min(590,Math.Max(420,SystemParameters.WorkArea.Height-32));
+  double settingsViewport=settingsHeight-147;
+  var settingsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(16,4,16,10)};
+  var settingsLabel=new TextBlock{Text="Settings",Foreground=Brushes.White,FontSize=23,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)};
   settingsPage.Children.Add(settingsLabel);
   settingsPage.Children.Add(new TextBlock{Text="Created & Developed by Lolo",Foreground=Brushes.Silver,FontSize=12,Margin=new Thickness(0,0,0,8)});
   var updateStatus=new TextBlock{Text="Standalone beta channel",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
@@ -455,12 +463,25 @@ internal static class Program {
   async System.Threading.Tasks.Task ScanHardware(){try{var result=await System.Threading.Tasks.Task.Run(()=>{using var key=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");string cpu=key?.GetValue("ProcessorNameString")?.ToString()?.Trim()??"Unknown CPU";ulong ram=new Microsoft.VisualBasic.Devices.ComputerInfo().TotalPhysicalMemory;return (cpu,ram);});memoryBytes=result.ram;scanned=true;specs.Text=result.cpu+"\n"+Environment.ProcessorCount+" logical processors · "+(memoryBytes/1073741824.0).ToString("0.#")+" GB RAM\n"+Environment.OSVersion.VersionString+"\nGraphics capability tier: "+(RenderCapability.Tier>>16);ApplyProfile();}catch{specs.Text="Hardware scan unavailable; conservative defaults active.";}}
   var rescan=new Button{Content="Rescan hardware",Margin=new Thickness(0,4,0,4)};Round(rescan);rescan.Width=160;rescan.Click+=async (_,_)=>await ScanHardware();hardware.Children.Add(rescan);
   window.Loaded+=async (_,_)=>await ScanHardware();ApplyProfile();
-  void Option(string key,string label,StackPanel? target=null){var toggle=new Button{Height=32,Background=Brushes.Transparent,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(0)};var toggleTemplate=new ControlTemplate(typeof(Button));var toggleBorder=new FrameworkElementFactory(typeof(Border));toggleBorder.SetValue(Border.BackgroundProperty,Brushes.Transparent);var togglePresenter=new FrameworkElementFactory(typeof(ContentPresenter));togglePresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Stretch);togglePresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);toggleBorder.AppendChild(togglePresenter);toggleTemplate.VisualTree=toggleBorder;toggle.Template=toggleTemplate;var row=new DockPanel();var track=new Border{Width=36,Height=20,CornerRadius=new CornerRadius(10),VerticalAlignment=VerticalAlignment.Center};var thumb=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=Brushes.White,Margin=new Thickness(3)};track.Child=thumb;DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);row.Children.Add(new TextBlock{Text=label,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center});toggle.Content=row;void Refresh(){bool on=Enabled(key);track.Background=new SolidColorBrush(on?Color.FromRgb(35,170,100):Color.FromRgb(65,65,72));thumb.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}toggle.Click+=(_,_)=>{prefs[key]=!Enabled(key);SavePrefs();Refresh();refreshBudget?.Invoke();};Refresh();(target??options).Children.Add(toggle);}
+  void Option(string key,string label,StackPanel? target=null){var toggle=new Button{MinHeight=46,Margin=new Thickness(0,2,0,2),Background=settingsCard,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(12,8,12,8)};var toggleTemplate=new ControlTemplate(typeof(Button));var toggleBorder=new FrameworkElementFactory(typeof(Border));toggleBorder.SetValue(Border.BackgroundProperty,settingsCard);toggleBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(9));toggleBorder.SetValue(Border.PaddingProperty,new Thickness(12,8,12,8));var togglePresenter=new FrameworkElementFactory(typeof(ContentPresenter));togglePresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Stretch);togglePresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);toggleBorder.AppendChild(togglePresenter);toggleTemplate.VisualTree=toggleBorder;toggle.Template=toggleTemplate;var row=new DockPanel();var track=new Border{Width=36,Height=20,CornerRadius=new CornerRadius(10),VerticalAlignment=VerticalAlignment.Center};var thumb=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=Brushes.White,Margin=new Thickness(3)};track.Child=thumb;DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);row.Children.Add(new TextBlock{Text=label,Foreground=Brushes.White,FontSize=13,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,12,0),VerticalAlignment=VerticalAlignment.Center});toggle.Content=row;void Refresh(){bool on=Enabled(key);track.Background=new SolidColorBrush(on?Color.FromRgb(104,89,213):Color.FromRgb(65,68,83));thumb.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}toggle.Click+=(_,_)=>{prefs[key]=!Enabled(key);SavePrefs();Refresh();refreshBudget?.Invoke();};Refresh();(target??options).Children.Add(toggle);}
   Option("smartPerformance","Adaptive resource management",hardware);
   Option("batterySaver","Reduce activity on battery",hardware);
   var readinessSummary=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,5),Text="Automatic setup checks pending…"};
-  var diagnostics=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8),Text="Run checks to inspect local access."};compatibility.Children.Add(diagnostics);
-  var checkAccess=new Button{Content="Run compatibility checks",Margin=new Thickness(0,4,0,4)};Round(checkAccess);checkAccess.Width=210;compatibility.Children.Add(checkAccess);
+  Border SettingsCard(UIElement child)=>new Border{Background=settingsCard,BorderBrush=settingsEdge,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=new Thickness(0,0,0,10),Child=child};
+  TextBlock SettingsHeading(string label)=>new TextBlock{Text=label,FontSize=16,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,Margin=new Thickness(0,4,0,10),TextWrapping=TextWrapping.Wrap};
+  var readinessPanel=new StackPanel();
+  var diagnostics=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,9),Text="Checking local readiness…"};
+  readinessPanel.Children.Add(diagnostics);
+  var readinessGrid=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};
+  TextBlock ReadinessTile(string label){
+   var tile=new StackPanel();tile.Children.Add(new TextBlock{Text=label,Foreground=Brushes.Silver,FontSize=12,Margin=new Thickness(0,0,0,5),TextWrapping=TextWrapping.Wrap});
+   var value=new TextBlock{Text="Checking…",Foreground=Brushes.White,FontSize=14,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap};tile.Children.Add(value);
+   readinessGrid.Children.Add(new Border{Background=settingsSurface,CornerRadius=new CornerRadius(8),Margin=new Thickness(0,0,6,6),Padding=new Thickness(10),Child=tile});return value;
+  }
+  var accessDisk=ReadinessTile("Installation");var accessAudio=ReadinessTile("Audio outputs");var accessGpu=ReadinessTile("Graphics renderer");var accessCpu=ReadinessTile("CPU sensor driver");
+  readinessPanel.Children.Add(readinessGrid);
+  void ReadinessValue(TextBlock tile,string value,bool ok){tile.Text=value;tile.Foreground=ok?new SolidColorBrush(Color.FromRgb(133,224,176)):new SolidColorBrush(Color.FromRgb(247,193,117));}
+  var checkAccess=new Button{Content="Run compatibility checks",Margin=new Thickness(0,4,0,4)};Round(checkAccess);checkAccess.Width=210;checkAccess.HorizontalAlignment=HorizontalAlignment.Left;readinessPanel.Children.Add(checkAccess);
   async System.Threading.Tasks.Task CheckAccess(){
    if(!checkAccess.IsEnabled)return;
    checkAccess.IsEnabled=false;checkAccess.Content="Checking…";diagnostics.Text=readinessSummary.Text="Checking local permissions and compatibility…";
@@ -480,27 +501,50 @@ internal static class Program {
     });
     int tier=RenderCapability.Tier>>16;
     readinessSummary.Text=report.write=="Available"&&report.audio=="Available"?"Core setup checks passed · adaptive mode ready.":"Setup checks complete · see Permissions for items to review.";
-    diagnostics.Text="Last checked: "+DateTime.Now.ToString("h:mm:ss tt")+"\nUpdate folder: "+report.target+" · "+report.write+"\nAudio endpoints: "+report.audio+"\nSpotify bridge: "+(spotify?"Connected":"Optional bridge not connected")+"\nDirect Spotify: "+(spotifyConnect.Configured?spotifyConnect.Status:"Optional connection not set up")+"\nGraphics tier: "+tier+"\n"+report.driver+"\n"+(report.write!="Available"?"Verify the permanent installation or move Eclipse to a writable user folder.\n":"")+(report.audio!="Available"?"Connect an audio output and check Windows sound settings.\n":"")+(tier==0?"Software rendering detected; consider Lightweight mode.\n":"")+"Core features run without administrator access. CPU temperature permission is requested only if you click Allow access.";
+    diagnostics.Text="Last checked "+DateTime.Now.ToString("h:mm:ss tt")+" · "+readinessSummary.Text;
+    ReadinessValue(accessDisk,report.target+" · "+report.write,report.write=="Available");
+    ReadinessValue(accessAudio,report.audio,report.audio=="Available");
+    ReadinessValue(accessGpu,tier==0?"Software rendering":"Hardware tier "+tier,tier>0);
+    accessCpu.Text=report.driver;accessCpu.Foreground=Brushes.White;
    }catch{diagnostics.Text=readinessSummary.Text="Some setup checks could not complete.";}
    finally{checkAccess.Content="Run compatibility checks";checkAccess.IsEnabled=true;}
   }
   checkAccess.Click+=async (_,_)=>await CheckAccess();
-  Option("autoCompatibility","Run setup checks automatically",compatibility);
+  Option("autoCompatibility","Run setup checks automatically",readinessPanel);
   allowWindowsSpotify=!prefs.TryGetValue("spotifyWindowsFallback",out bool allowFallback)||allowFallback;
-  var spotifySection=new StackPanel{Margin=new Thickness(0,8,0,8)};
-  spotifySection.Children.Add(new TextBlock{Text="SPOTIFY DIRECT VOLUME",Foreground=Brushes.White,FontSize=15});
-  spotifySection.Children.Add(new TextBlock{Text="Optional Spotify Premium connection. No Spicetify or Windows mixer needed for supported devices. Approve access once in your browser.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)});
+  var spotifySection=new StackPanel();
+  spotifySection.Children.Add(SettingsHeading("Spotify volume"));
+  spotifySection.Children.Add(new TextBlock{Text="Control Spotify directly with an existing bridge or an authorized Premium account. Direct control does not use the Windows mixer.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)});
   var spotifyStatus=new TextBlock{Text=spotifyConnect.Status,Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,6)};
   var idField=new TextBox{Text=spotifyConnect.ClientId,MaxLength=32,Margin=new Thickness(0,3,0,6),ToolTip="Public Client ID only. Never enter a client secret."};
   var deviceField=new TextBox{Text=spotifyConnect.DeviceName,MaxLength=100,Margin=new Thickness(0,3,0,6),ToolTip="Exact name shown for this computer in Spotify Connect."};
-  spotifySection.Children.Add(new TextBlock{Text="Preconfigured Spotify Client ID (public)",Foreground=Brushes.Silver});spotifySection.Children.Add(idField);
-  spotifySection.Children.Add(new TextBlock{Text="This PC's Spotify device name",Foreground=Brushes.Silver});spotifySection.Children.Add(deviceField);
+  var spotifyAdvanced=new StackPanel{Margin=new Thickness(0,8,0,4)};
+  spotifyAdvanced.Children.Add(new TextBlock{Text="Public Spotify Client ID",Foreground=Brushes.Silver});spotifyAdvanced.Children.Add(idField);
+  spotifyAdvanced.Children.Add(new TextBlock{Text="This PC's Spotify device name",Foreground=Brushes.Silver});spotifyAdvanced.Children.Add(deviceField);
   var connectSpotify=new Button{Content="Connect Spotify",Margin=new Thickness(0,4,0,4)};Round(connectSpotify);connectSpotify.Width=180;
   var disconnectSpotify=new Button{Content="Disconnect Spotify",Margin=new Thickness(0,4,0,4),IsEnabled=spotifyConnect.Configured};Round(disconnectSpotify);disconnectSpotify.Width=180;
-  spotifySection.Children.Add(connectSpotify);spotifySection.Children.Add(disconnectSpotify);spotifySection.Children.Add(spotifyStatus);
+  var spotifyRouteLabel=new TextBlock{Text="Detecting Spotify…",Foreground=settingsAccent,FontSize=15,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
+  spotifySection.Children.Insert(1,spotifyRouteLabel);
+  spotifySection.Children.Add(spotifyStatus);
+  var spotifyActions=new WrapPanel{Margin=new Thickness(0,2,0,3)};
+  connectSpotify.Margin=new Thickness(0,0,8,6);disconnectSpotify.Margin=new Thickness(0,0,0,6);
+  spotifyActions.Children.Add(connectSpotify);spotifyActions.Children.Add(disconnectSpotify);spotifySection.Children.Add(spotifyActions);
+  var bridgeUpdate=new Button{Content="Update existing Spotify bridge",Width=240,Margin=new Thickness(0,4,0,4),HorizontalAlignment=HorizontalAlignment.Left};Round(bridgeUpdate);spotifySection.Children.Add(bridgeUpdate);
+  var bridgeFeedback=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,6)};spotifySection.Children.Add(bridgeFeedback);
+  bridgeUpdate.Visibility=bridge.HasInstalledExtension?Visibility.Visible:Visibility.Collapsed;
+  bridgeUpdate.Click+=async (_,_)=>{
+   if(MessageBox.Show("Update Eclipse's existing optional Spicetify extension and apply it? Spotify may restart.","Update Spotify bridge",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+   bridgeUpdate.IsEnabled=false;bridgeFeedback.Text="Updating bridge…";
+   try{bridgeFeedback.Text=await bridge.UpdateExtensionAsync();}finally{bridgeUpdate.IsEnabled=true;}
+  };
+  spotifySection.Children.Add(new Expander{Header="Advanced connection settings",Foreground=Brushes.Silver,Content=spotifyAdvanced,Margin=new Thickness(0,5,0,5)});
   var mixerOption=new CheckBox{Content="Allow Windows app-volume fallback when not connected",Foreground=Brushes.White,IsChecked=allowWindowsSpotify,Margin=new Thickness(0,8,0,4)};
   mixerOption.Click+=(_,_)=>{allowWindowsSpotify=mixerOption.IsChecked==true;prefs["spotifyWindowsFallback"]=allowWindowsSpotify;queuedVolume=null;SavePrefs();UpdateVolumeUI();};
-  spotifySection.Children.Add(mixerOption);compatibility.Children.Add(spotifySection);
+  spotifySection.Children.Add(mixerOption);
+  compatibility.Children.Add(SettingsCard(spotifySection));
+  compatibility.Children.Add(SettingsHeading("System readiness"));
+  readinessPanel.Children.Add(new TextBlock{Text="Core features do not require administrator access. To read CPU temperature when permission is needed, select Allow access in Gaming.",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,0)});
+  compatibility.Children.Add(SettingsCard(readinessPanel));
   bool spotifySetupBusy=false;
   async System.Threading.Tasks.Task ConnectSpotifyQuickOrSettings(bool quick){
    if(spotifySetupBusy)return;spotifySetupBusy=true;queuedVolume=null;directRequest=null;allowWindowsSpotify=false;mixerOption.IsChecked=false;prefs["spotifyWindowsFallback"]=false;SavePrefs();connectQuick.IsEnabled=connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;spotifyStatus.Text="Opening Spotify permission request…";connectQuick.Content="Connecting…";
@@ -513,7 +557,7 @@ internal static class Program {
    if(spotifySetupBusy)return;spotifySetupBusy=true;connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;queuedVolume=null;directRequest=null;
    try{await spotifyConnect.DisconnectAsync();}finally{spotifySetupBusy=false;connectSpotify.IsEnabled=true;disconnectSpotify.IsEnabled=spotifyConnect.Configured;spotifyStatus.Text=spotifyConnect.Status;UpdateVolumeUI();}
   };
-  var spotifyConnectTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+  var spotifyConnectTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
   spotifyConnectTimer.Tick+=async (_,_)=>{
    if(spotifySetupBusy){spotifyStatus.Text=spotifyConnect.Status;return;}
    if(window.IsVisible&&volumeRow.IsVisible&&DateTime.UtcNow>=nextSpotifyDetect){
@@ -523,8 +567,11 @@ internal static class Program {
    bool directConnected=spotifyConnect.Configured;
    bool bridgeConnected=bridge.Read(out double ignoredBridge);
    connectQuick.Visibility=!directConnected&&!bridgeConnected&&(spotifyDesktopDetected||audioSnapshot.Count>0)&&SpotifyConnectVolume.ValidClientId(SpotifyConnectVolume.DefaultClientId)?Visibility.Visible:Visibility.Collapsed;
-   if(directConnected&&window.IsVisible&&(volumeRow.IsVisible||compatibility.IsVisible)&&!directBusy)await spotifyConnect.PollAsync();
-   if(compatibility.IsVisible)spotifyStatus.Text=spotifyConnect.Status+(spotifyDesktopDetected?" · Spotify desktop detected.":"");
+   if(directConnected&&((window.IsVisible&&volumeRow.IsVisible)||compatibility.IsVisible)&&!directBusy&&directRequest==null)await spotifyConnect.PollAsync();
+   if(compatibility.IsVisible){
+    spotifyRouteLabel.Text=bridgeConnected?"Spicetify bridge · connected":directConnected&&spotifyConnect.Current!=null?"Spotify Connect · connected":directConnected?"Spotify Connect · waiting for device":allowWindowsSpotify&&audioSnapshot.Count>0?"Windows app-volume fallback":"No direct volume connection";
+    spotifyStatus.Text=spotifyConnect.Status+(spotifyDesktopDetected?" · Spotify desktop detected.":"");
+   }
    if(volumeRow.IsVisible)UpdateVolumeUI();
   };
   spotifyConnectTimer.Start();window.Closed+=(_,_)=>spotifyConnectTimer.Stop();
@@ -827,21 +874,52 @@ internal static class Program {
   weatherButton.Click+=async (_,_)=>await RefreshWeather();
   locationPage.Children.Add(new TextBlock{Text="Weather lookup shares the selected city and its approximate coordinates with Open-Meteo.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
   var darkScrollStyle=(Style)app.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)];
-  void ApplyDarkScroll(DependencyObject parent){for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is System.Windows.Controls.Primitives.ScrollBar bar&&bar.Orientation==Orientation.Vertical){bar.Style=darkScrollStyle;foreach(var setter in darkScrollStyle.Setters)if(setter is Setter s&&s.Property==Control.TemplateProperty&&s.Value is ControlTemplate template)bar.Template=template;bar.Width=10;}ApplyDarkScroll(child);}}
-  var settingsBody=new Grid();settingsBody.Loaded+=(_,_)=>ApplyDarkScroll(settingsBody);
-settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-  var categories=new StackPanel{Margin=new Thickness(0,0,8,0)};
+  void ApplyDarkScroll(DependencyObject parent){for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=VisualTreeHelper.GetChild(parent,i);if(child is System.Windows.Controls.Primitives.ScrollBar bar&&bar.Orientation==Orientation.Vertical){bar.Style=darkScrollStyle;foreach(var setter in darkScrollStyle.Setters)if(setter is Setter s&&s.Property==Control.TemplateProperty&&s.Value is ControlTemplate template)bar.Template=template;bar.Width=7;}ApplyDarkScroll(child);}}
+  var settingsBody=new Grid{Background=settingsSurface,Margin=new Thickness(0,2,0,0)};settingsBody.Loaded+=(_,_)=>ApplyDarkScroll(settingsBody);
+settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(174)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+  var categories=new StackPanel{Margin=new Thickness(2,6,8,6)};
   var pages=new (string name,StackPanel panel)[]{("General",generalSection),("Appearance",appearance),("Performance",hardware),("Intelligence",intelligence),("Modules",modules),("Automation",automation),("Permissions",compatibility),("Security",security),("Location",locationPage),("Updates",updateSection),("Recovery",recovery)};
   var pageHost=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch};
+  var settingsButtonTemplate=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
+<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type Button}">
+ <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="#464B63" BorderThickness="1" CornerRadius="8" Padding="10,5">
+  <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+ </Border>
+ <ControlTemplate.Triggers>
+  <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#B5A9FF"/><Setter TargetName="Frame" Property="Background" Value="#36364E"/></Trigger>
+  <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#B5A9FF"/></Trigger>
+  <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Background" Value="#4B426D"/></Trigger>
+  <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Opacity" Value="0.45"/></Trigger>
+ </ControlTemplate.Triggers>
+</ControlTemplate>
+""");
+  void StyleSettingsButton(Button b,bool primary=false){
+   b.Template=settingsButtonTemplate;b.Background=primary?new SolidColorBrush(Color.FromRgb(93,79,166)):settingsCard;b.Foreground=Brushes.White;
+   b.FontSize=13;b.MinHeight=34;b.MinWidth=0;
+  }
+  // Keep all original pages and handlers; make text wrap and controls readable in the shared panel.
+  void PolishSettings(DependencyObject parent){
+   if(parent is TextBlock t){t.TextWrapping=TextWrapping.Wrap;if(t.FontSize<12)t.FontSize=12;}
+   if(parent is CheckBox c&&c.Content is string label){c.Content=new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap,Foreground=Brushes.White};c.Margin=new Thickness(0,7,0,7);}
+   if(parent is Button b&&b.Content is string){b.HorizontalAlignment=HorizontalAlignment.Left;b.MaxWidth=320;StyleSettingsButton(b,b==connectSpotify||b==checkAccess);}
+   if(parent is TextBox tb){tb.Foreground=Brushes.White;tb.Background=settingsCard;tb.BorderBrush=settingsEdge;tb.Padding=new Thickness(8,5,8,5);tb.MinHeight=32;tb.FontSize=13;}
+   if(parent is PasswordBox pb){pb.Foreground=Brushes.White;pb.Background=settingsCard;pb.BorderBrush=settingsEdge;pb.Padding=new Thickness(8,5,8,5);pb.MinHeight=32;}
+   if(parent is Panel pnl)foreach(UIElement item in pnl.Children)PolishSettings(item);
+   else if(parent is Decorator dec&&dec.Child!=null)PolishSettings(dec.Child);
+   else if(parent is ContentControl cc&&cc.Content is UIElement element)PolishSettings(element);
+  }
   var navButtons=new System.Collections.Generic.List<Button>();
-  var sectionTitle=new TextBlock{Foreground=Brushes.White,FontSize=17,Margin=new Thickness(0,0,0,8)};
-  void ShowSection(int index){pageHost.Content=null;foreach(var entry in pages)entry.panel.Visibility=Visibility.Visible;pageHost.Content=pages[index].panel;sectionTitle.Text=pages[index].name;window.Dispatcher.BeginInvoke(new Action(()=>ApplyDarkScroll(settingsBody)),System.Windows.Threading.DispatcherPriority.Loaded);for(int j=0;j<navButtons.Count;j++){navButtons[j].Foreground=j==index?new SolidColorBrush(Color.FromRgb(175,160,255)):Brushes.White;navButtons[j].FontWeight=j==index?FontWeights.SemiBold:FontWeights.Normal;navButtons[j].Background=j==index?new SolidColorBrush(Color.FromRgb(45,40,62)):Brushes.Transparent;}if(pages[index].name=="Permissions")_ = CheckAccess();}
-  for(int i=0;i<pages.Length;i++){int index=i;var b=new Button{Content=pages[i].name,Margin=new Thickness(0,2,0,2),Width=154,Height=32};Round(b);b.Width=154;b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Padding=new Thickness(10,0,4,0);b.FontSize=13;var navTemplate=new ControlTemplate(typeof(Button));var navBorder=new FrameworkElementFactory(typeof(Border));navBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(8));navBorder.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});var navPresenter=new FrameworkElementFactory(typeof(ContentPresenter));navPresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);navPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);navPresenter.SetValue(FrameworkElement.MarginProperty,new Thickness(10,0,4,0));navBorder.AppendChild(navPresenter);navTemplate.VisualTree=navBorder;b.Template=navTemplate;b.Background=Brushes.Transparent;b.Click+=(_,_)=>ShowSection(index);navButtons.Add(b);categories.Children.Add(b);}
-  var detail=new StackPanel{Margin=new Thickness(8,0,4,0)};detail.Children.Add(sectionTitle);detail.Children.Add(pageHost);
-  settingsBody.Children.Add(new ScrollViewer{Content=categories,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});var detailScroll=new ScrollViewer{Content=detail,Height=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};Grid.SetColumn(detailScroll,1);settingsBody.Children.Add(detailScroll);
-  var saveFooter=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(4,6,8,4)};
+  var sectionTitle=new TextBlock{Foreground=Brushes.White,FontSize=22,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,12)};
+  Action? detailScrollReset=null;
+  void ShowSection(int index){pageHost.Content=null;foreach(var entry in pages)entry.panel.Visibility=Visibility.Visible;pageHost.Content=pages[index].panel;PolishSettings(pages[index].panel);detailScrollReset?.Invoke();sectionTitle.Text=pages[index].name;window.Dispatcher.BeginInvoke(new Action(()=>ApplyDarkScroll(settingsBody)),System.Windows.Threading.DispatcherPriority.Loaded);for(int j=0;j<navButtons.Count;j++){navButtons[j].Foreground=j==index?new SolidColorBrush(Color.FromRgb(175,160,255)):Brushes.White;navButtons[j].FontWeight=j==index?FontWeights.SemiBold:FontWeights.Normal;navButtons[j].Background=j==index?new SolidColorBrush(Color.FromRgb(49,44,82)):Brushes.Transparent;}if(pages[index].name=="Permissions")_ = CheckAccess();}
+  for(int i=0;i<pages.Length;i++){int index=i;var b=new Button{Content=pages[i].name,Margin=new Thickness(0,2,0,2),Width=158,Height=34};Round(b);b.Width=double.NaN;b.MinWidth=0;b.HorizontalAlignment=HorizontalAlignment.Stretch;b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Padding=new Thickness(10,0,4,0);b.FontSize=13;var navTemplate=new ControlTemplate(typeof(Button));var navBorder=new FrameworkElementFactory(typeof(Border));navBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(8));navBorder.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});var navPresenter=new FrameworkElementFactory(typeof(ContentPresenter));navPresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);navPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);navPresenter.SetValue(FrameworkElement.MarginProperty,new Thickness(10,0,4,0));navBorder.AppendChild(navPresenter);navTemplate.VisualTree=navBorder;b.Template=navTemplate;b.Background=Brushes.Transparent;b.Click+=(_,_)=>ShowSection(index);navButtons.Add(b);categories.Children.Add(b);}
+  var detail=new StackPanel{Margin=new Thickness(16,12,12,12)};detail.Children.Add(sectionTitle);detail.Children.Add(pageHost);
+  settingsBody.Children.Add(new ScrollViewer{Content=categories,Height=settingsViewport,Background=new SolidColorBrush(Color.FromRgb(22,25,35)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
+  var detailScroll=new ScrollViewer{Content=detail,Height=settingsViewport,Background=new SolidColorBrush(Color.FromRgb(23,26,36)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Margin=new Thickness(8,0,0,0)};
+  Grid.SetColumn(detailScroll,1);settingsBody.Children.Add(detailScroll);detailScrollReset=()=>detailScroll.ScrollToTop();
+  var saveFooter=new WrapPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(4,10,8,5)};
   var saveFeedback=new TextBlock{Text="Preferences save automatically",Foreground=Brushes.Silver,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};
-  var saveSettingsButton=new Button{Content="Save settings",Width=132,Height=30};Round(saveSettingsButton);
+  var saveSettingsButton=new Button{Content="Save settings",Width=132,Height=30};Round(saveSettingsButton);StyleSettingsButton(saveSettingsButton,true);
   saveSettingsButton.Click+=(_,_)=>{bool saved=SavePrefs();saveFeedback.Text=saved?"Settings saved · "+DateTime.Now.ToString("t"):"Save failed — try again";saveFeedback.Foreground=saved?Brushes.LightGreen:Brushes.Orange;};
   saveFooter.Children.Add(saveFeedback);saveFooter.Children.Add(saveSettingsButton);
   settingsBody.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
@@ -849,8 +927,10 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   Grid.SetRow(saveFooter,1);Grid.SetColumnSpan(saveFooter,2);settingsBody.Children.Add(saveFooter);
   settingsPage.Children.Add(settingsBody);ShowSection(0);
   Window? controlCenter=null; Action? collapseForCenter=null;
-  var centerButton=new Button{Content="Open Control Center",Width=190,Margin=new Thickness(4)};Round(centerButton);generalSection.Children.Insert(0,centerButton);
-  centerButton.Click+=(_,_)=>{if(controlCenter!=null){controlCenter.Activate();return;}settingsPage.Children.Remove(settingsBody);var center=new Window{Title="Eclipse Control Center",Width=850,Height=600,MinWidth=620,MinHeight=400,Background=new SolidColorBrush(Color.FromRgb(20,20,26)),Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};controlCenter=center;collapseForCenter?.Invoke();settingsBody.ColumnDefinitions[0].Width=new GridLength(170);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;center.Content=settingsBody;center.Closed+=(_,_)=>{center.Content=null;settingsBody.ColumnDefinitions[0].Width=new GridLength(166);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=260;settingsPage.Children.Add(settingsBody);controlCenter=null;};center.Show();};
+  var centerButton=new Button{Content="Open full Control Center",Width=194,Margin=new Thickness(0,0,0,6)};Round(centerButton);StyleSettingsButton(centerButton);
+  var settingsHeader=new DockPanel{Margin=new Thickness(2,0,2,8),LastChildFill=true};
+  settingsPage.Children.Remove(settingsLabel);DockPanel.SetDock(centerButton,Dock.Right);settingsHeader.Children.Add(centerButton);settingsHeader.Children.Add(settingsLabel);settingsPage.Children.Insert(0,settingsHeader);
+  centerButton.Click+=(_,_)=>{if(controlCenter!=null){controlCenter.Activate();return;}settingsPage.Children.Remove(settingsBody);var center=new Window{Title="Eclipse Control Center",Width=960,Height=680,MinWidth=650,MinHeight=420,Background=settingsSurface,Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};controlCenter=center;collapseForCenter?.Invoke();settingsBody.ColumnDefinitions[0].Width=new GridLength(170);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;center.Content=settingsBody;center.Closed+=(_,_)=>{center.Content=null;settingsBody.ColumnDefinitions[0].Width=new GridLength(174);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=settingsViewport;settingsPage.Children.Add(settingsBody);controlCenter=null;};center.Show();};
   if(!prefs.ContainsKey("autoWeather"))prefs["autoWeather"]=false;
   var weatherAuto=new CheckBox{Content="Refresh weather automatically",Foreground=Brushes.White,IsChecked=Enabled("autoWeather")};locationPage.Children.Add(weatherAuto);
   var weatherTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};weatherTimer.Tick+=async (_,_)=>{if(Enabled("autoWeather")&&!string.IsNullOrWhiteSpace(cityInput.Text))await RefreshWeather();};
@@ -961,7 +1041,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   var glass=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.8,1)};glass.GradientStops.Add(new GradientStop(Color.FromRgb(30,40,34),0));glass.GradientStops.Add(new GradientStop(Color.FromRgb(7,7,10),.55));glass.GradientStops.Add(new GradientStop(Color.FromRgb(14,20,17),1));bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[0].Color=Color.FromRgb((byte)(a.R*.38),(byte)(a.G*.38),(byte)(a.B*.38));glass.GradientStops[2].Color=Color.FromRgb((byte)(a.R*.17),(byte)(a.G*.17),(byte)(a.B*.17));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   var positionPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"position.json");
-  void SavePosition(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(positionPath)!);System.IO.File.WriteAllText(positionPath,System.Text.Json.JsonSerializer.Serialize(new[]{window.Left,window.Top}));}catch{}}
+  void SavePosition(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(positionPath)!);System.IO.File.WriteAllText(positionPath,System.Text.Json.JsonSerializer.Serialize(new[]{window.Left+(window.Width-740)/2,window.Top}));}catch{}}
   try{var pos=System.Text.Json.JsonSerializer.Deserialize<double[]>(System.IO.File.ReadAllText(positionPath));if(pos!=null&&pos.Length==2&&double.IsFinite(pos[0])&&double.IsFinite(pos[1])&&pos[0]+window.Width/2>=SystemParameters.VirtualScreenLeft&&pos[0]+window.Width/2<SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth&&pos[1]>=SystemParameters.VirtualScreenTop&&pos[1]<SystemParameters.VirtualScreenTop+SystemParameters.VirtualScreenHeight-48){window.Left=pos[0];window.Top=pos[1];}}catch{}
   var grip=new TextBlock{Text="⠿",Foreground=Brushes.Silver,FontSize=20,Width=28,TextAlignment=TextAlignment.Center,Cursor=System.Windows.Input.Cursors.SizeAll,ToolTip="Drag Eclipse to another position or monitor"};
   panel.Children.Insert(0,grip);grip.Width=18;grip.Opacity=0;panel.Width=228;panel.MouseEnter+=(_,_)=>grip.Opacity=1;panel.MouseLeave+=(_,_)=>grip.Opacity=0;
@@ -979,7 +1059,12 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   var dragOption=new CheckBox{Content="Allow mouse dragging",Foreground=Brushes.White,IsChecked=Enabled("allowDrag"),Margin=new Thickness(4)};
   dragOption.Click+=(_,_)=>{prefs["allowDrag"]=dragOption.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};generalSection.Children.Insert(0,dragOption);
   bool isExpanded=false;
-  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:index==3?GamingDashboard.ExpandedHeight:420;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==3?GamingDashboard.ExpandedWidth:index==2?700:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  void ResizeSettingsWindow(bool settings){
+   double desiredWidth=settings?Math.Max(740,settingsWidth+16):740,desiredHeight=settings?Math.Max(410,settingsHeight+12):410;
+   if(Math.Abs(window.Width-desiredWidth)>1){double delta=(desiredWidth-window.Width)/2;window.Width=desiredWidth;window.Left-=delta;}
+   window.Height=desiredHeight;
+  }
+  resizeTab=index=>{if(!isExpanded)return;ResizeSettingsWindow(index==2);bubble.Background=index==2?settingsSurface:Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;double h=index==0?260:index==1?350:index==3?GamingDashboard.ExpandedHeight:settingsHeight;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==3?GamingDashboard.ExpandedWidth:index==2?settingsWidth:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
   int stabilityStage=0;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
@@ -1074,7 +1159,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
    if(!window.IsVisible)return;
    double now=visualClock.Elapsed.TotalSeconds,dt=now-lastFrame;
    if(dt<((manualSafeMode||stabilityStage>0)?.066:((profile==0||batteryReduced||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure))?.033:isExpanded?.016:.033)))return;
-   var desiredBackground=Enabled("glass")&&!manualSafeMode&&stabilityStage<2?glass:Brushes.Black as Brush;if(bubble.Background!=desiredBackground)bubble.Background=desiredBackground;if(!Enabled("adaptive")&&accent.Color!=Color.FromRgb(30,215,96))accent.Color=Color.FromRgb(30,215,96);double visualOpacity=Enabled("visualizer")&&!manualSafeMode&&stabilityStage<2?1:0;if(bars.Opacity!=visualOpacity)bars.Opacity=expandedBars.Opacity=visualOpacity;lastFrame=now;if(visualOpacity==0)return;
+   var desiredBackground=isExpanded&&selectedTab==2?settingsSurface:Enabled("glass")&&!manualSafeMode&&stabilityStage<2?glass:Brushes.Black as Brush;if(bubble.Background!=desiredBackground)bubble.Background=desiredBackground;if(!Enabled("adaptive")&&accent.Color!=Color.FromRgb(30,215,96))accent.Color=Color.FromRgb(30,215,96);double visualOpacity=Enabled("visualizer")&&!manualSafeMode&&stabilityStage<2?1:0;if(bars.Opacity!=visualOpacity)bars.Opacity=expandedBars.Opacity=visualOpacity;lastFrame=now;if(visualOpacity==0)return;
    dt=Math.Min(dt,.1);
    level+=(targetLevel-level)*(1-Math.Exp(-dt*15));
    if(level<.002&&targetLevel<.002){if(level==0)return;level=0;}
@@ -1090,8 +1175,8 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   void Expand(bool expanded) {
    if(expanded&&(stabilityStage>=3||controlCenter!=null))return;
    if(isExpanded==expanded) return;
-   isExpanded=expanded;
-   double width=expanded?(selectedTab==2?700:480):240, height=expanded?(selectedTab==2?390:selectedTab==1?350:260):40;
+   isExpanded=expanded;if(!expanded){ResizeSettingsWindow(false);bubble.Background=Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;}
+   double width=expanded?(selectedTab==2?settingsWidth:480):240, height=expanded?(selectedTab==2?settingsHeight:selectedTab==1?350:260):40;
    var duration=new Duration(TimeSpan.FromMilliseconds(manualSafeMode||stabilityStage>=2?0:expanded?360:320));
    var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
@@ -1134,7 +1219,10 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   hide.Click+=(_,_)=>window.Hide(); exit.Click+=(_,_)=>app.Shutdown();
   window.Closed+=(_,_)=>{queuedVolume=null;directRequest=null;audioTimer.Stop();seekTimer.Stop();volumeSyncTimer.Stop();app.Shutdown();};
   if (Array.Exists(args,a=>a=="--smoke-test")) {
-   window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); SelectTab(2); ShowSection(2); cpuCard.Add(50,"50%"); ramCard.Add(75,"75%"); var finish=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};finish.Tick+=(_,_)=>{finish.Stop();exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};finish.Start();}; timer.Start(); };
+   window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); SelectTab(2); ShowSection(2); cpuCard.Add(50,"50%"); ramCard.Add(75,"75%"); var finish=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};finish.Tick+=(_,_)=>{finish.Stop();ShowSection(6);settingsBody.UpdateLayout();bubble.UpdateLayout();
+    var footerBounds=saveFooter.TransformToAncestor(bubble).TransformBounds(new Rect(new Point(),saveFooter.RenderSize));
+    if(saveFooter.ActualHeight<=0||footerBounds.Bottom>bubble.ActualHeight+1||navButtons.Count!=11){Environment.ExitCode=1;app.Shutdown(1);return;}
+    exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};finish.Start();}; timer.Start(); };
   }
   window.Show();
   var healthTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};

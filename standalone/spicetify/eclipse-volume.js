@@ -3,8 +3,19 @@
   while (!globalThis.Spicetify?.Player?.getVolume) await new Promise(r=>setTimeout(r,500));
   const token="__ECLIPSE_TOKEN__";
   let last=0; const P=Spicetify.Player;
-  let pending=null, pendingVolume=null;
-  function volume(){const actual=P.getVolume();if(!pendingVolume)return actual;if(Math.abs(actual-pendingVolume.value)<.005||performance.now()-pendingVolume.at>2500){pendingVolume=null;return actual;}return pendingVolume.value;}
+  let pending=null, queuedVolume=null, writingVolume=false;
+  async function writeVolume(value){
+    queuedVolume=value;
+    if(writingVolume)return;
+    writingVolume=true;
+    try{
+      while(queuedVolume!==null){
+        const next=queuedVolume;queuedVolume=null;
+        try{await Promise.resolve(P.setVolume(next));}catch{}
+      }
+    }finally{writingVolume=false;}
+  }
+  function volume(){return P.getVolume();}
   function position(){const actual=P.getProgress()||0;if(!pending)return actual;const elapsed=performance.now()-pending.at;const expected=pending.position+(P.isPlaying()?elapsed:0);if(Math.abs(actual-expected)<900||elapsed>5000){pending=null;return actual;}return Math.min(P.getDuration()||expected,expected);}
   let metadata={title:"Spotify",artist:"",art:""};
   function refreshMetadata(){
@@ -30,11 +41,12 @@
   P.addEventListener?.("songchange",refreshMetadata);
   function track(){return {...metadata,position:position(),duration:P.getDuration()||0,playing:P.isPlaying()};}
   async function poll(){
+    let delay=500;
     try {
-      const response=await fetch("http://127.0.0.1:47831/volume",{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({token,volume:volume(),track:track()})});
-      if(response.ok){const cmd=await response.json();if(cmd.id>last){last=cmd.id;switch(cmd.command){case 'next':pending=null;P.next();break;case 'previous':pending=null;if(typeof P.back==='function')P.back();else P.previous();break;case 'toggle':if(typeof P.togglePlay==='function')P.togglePlay();else if(P.isPlaying())P.pause();else P.play();break;case 'seek':{const destination=Math.round(Math.max(0,Math.min(P.getDuration(),cmd.seek)));pending={position:destination,at:performance.now()};try{Promise.resolve(P.seek(destination)).catch(()=>{pending=null;});}catch(e){pending=null;throw e;}break;}case 'volume':case undefined:if(Number.isFinite(cmd.volume)){const value=Math.max(0,Math.min(1,cmd.volume));pendingVolume={value,at:performance.now()};try{Promise.resolve(P.setVolume(value)).catch(()=>{pendingVolume=null;});}catch(e){pendingVolume=null;throw e;}}break;}}}
+      const response=await fetch("http://127.0.0.1:47831/volume",{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({token,volume:volume(),track:track(),wait:true,last})});
+      if(response.ok){const cmd=await response.json();delay=cmd.fastPoll===true?0:35;if(cmd.id>last){last=cmd.id;switch(cmd.command){case 'next':pending=null;P.next();break;case 'previous':pending=null;if(typeof P.back==='function')P.back();else P.previous();break;case 'toggle':if(typeof P.togglePlay==='function')P.togglePlay();else if(P.isPlaying())P.pause();else P.play();break;case 'seek':{const destination=Math.round(Math.max(0,Math.min(P.getDuration(),cmd.seek)));pending={position:destination,at:performance.now()};try{Promise.resolve(P.seek(destination)).catch(()=>{pending=null;});}catch(e){pending=null;throw e;}break;}case 'volume':case undefined:if(Number.isFinite(cmd.volume)){const value=Math.max(0,Math.min(1,cmd.volume));void writeVolume(value);}break;}}}
     } catch {}
-    setTimeout(poll,35);
+    if(delay===0)void poll();else setTimeout(poll,delay);
   }
   poll();
 })();

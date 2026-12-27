@@ -102,13 +102,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.28 automatic desktop Spotify discovery'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.29 responsive Spotify volume and modern settings'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.28'
+      BETA_VERSION: '6.1.8.29'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -144,5 +144,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Automatically detects Spotify desktop processes and audio sessions; offers a compact one-click Connect Spotify action beside the volume slider when the native desktop app is detected and there is no direct or Spicetify connection. Public app registration and computer name prefilled; Spotify consent still required once. Preserves official Premium Connect volume, encrypted local authorization, automatic token refresh, device validation, quotas and no silent Windows mixer fallback during a direct connection. Spicetify and optional Windows app-volume fallback remain available. Spotify Personal tier authorized users only; live Spotify device validation required. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Redesigned all Settings and Control Center pages with a stable dark surface, wider layout, clearer navigation, improved toggles, separate Spotify and PC readiness cards and direct access to the full Control Center. Faster direct Spotify volume dispatch and recent-device verification reuse; optional event-driven Spicetify bridge update keeps only the latest queued volume. Preserves earlier automatic setup, safety, licensing, permanent installer, and saved preferences. Official Spotify needs authorized Premium access; no silent mixer fallback on direct routes. Live Windows/Spotify testing still required. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
