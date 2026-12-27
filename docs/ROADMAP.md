@@ -115,3 +115,9 @@ Reference: https://notchpixel.com/ (public feature descriptions only; original E
 - Create durations 1, 7, 30, 90, 365 days or custom expiry; renew from the later of current expiry or server time. Explicit confirmation for revocation and device reset. Do not silently un-revoke licenses on renewal.
 - Existing signed offline grants may remain valid until expiry; disclose this limit. Never expose stored license hashes, signing keys or database credentials to clients.
 - Gate release on authorization, expiry, renewal, revocation, replay and device-reset tests. Backend deployment and owner authentication are required before enabling mutation controls.
+
+### Tester usernames
+- Add a required username above the license key on first activation, with explicit notice that it is shared with the license administrator. Validate 3–32 characters (letters, digits, underscores, hyphens and periods).
+- Send username over HTTPS as part of activation; bind it to the license record only after successful device proof. Store server-side with parameterized D1 queries. Existing licenses may add a username on next authenticated online activation.
+- Display username, license ID, expiry, status and last successful verification in the authenticated Owner Center. Usernames are self-reported labels, not authentication or proof of identity. Do not expose full keys or collect unrelated personal information.
+- Preserve the existing username on routine verification; changes require an authenticated device or owner action. Backend migration and integration tests required before making username mandatory.
