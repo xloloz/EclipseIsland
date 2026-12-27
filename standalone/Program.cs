@@ -435,6 +435,38 @@ internal static class Program {
   var openSettings=new Button{Content="Open settings folder",Width=170,Margin=new Thickness(0,4,0,4)};Round(openSettings);recovery.Children.Add(openSettings);
   openSettings.Click+=(_,_)=>{try{var folder=System.IO.Path.GetDirectoryName(prefPath)!;System.IO.Directory.CreateDirectory(folder);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder){UseShellExecute=true});}catch{recoveryStatus.Text="Could not open folder.";}};
   var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(actions);
+  var installFolder=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"App");
+  var installInfo=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Text="Permanent installation: "+installFolder};generalSection.Children.Add(installInfo);
+  var migrateButton=new Button{Content="Install to permanent folder",Width=240,Margin=new Thickness(0,4,0,4)};Round(migrateButton);generalSection.Children.Add(migrateButton);
+  migrateButton.Click+=(_,_)=>{try{
+   var source=Environment.ProcessPath??throw new InvalidOperationException();
+   var destination=System.IO.Path.Combine(installFolder,"EclipseIsland.exe");
+   if(string.Equals(source,destination,StringComparison.OrdinalIgnoreCase)){installInfo.Text="Already installed permanently.";return;}
+   if(System.IO.Directory.Exists(installFolder)&&System.IO.Directory.GetFileSystemEntries(installFolder).Length>0){installInfo.Text="Permanent folder already contains files. Open it and verify the existing installation first.";return;}
+   System.IO.Directory.CreateDirectory(installFolder);
+   System.IO.File.Copy(source,destination,false);
+   var sourceFolder=System.IO.Path.GetDirectoryName(source)!;
+   foreach(var file in System.IO.Directory.EnumerateFiles(sourceFolder,"*.dll")){if((System.IO.File.GetAttributes(file)&System.IO.FileAttributes.ReparsePoint)==0)System.IO.File.Copy(file,System.IO.Path.Combine(installFolder,System.IO.Path.GetFileName(file)),false);}
+   installInfo.Text="Copied. Exit Eclipse, then launch EclipseIsland.exe from the permanent folder. Verify it works before cleaning downloads.";
+   System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(installFolder){UseShellExecute=true});
+  }catch{installInfo.Text="Installation copy failed. Existing files were not deleted.";}};
+  var cleanButton=new Button{Content="Review old downloaded copies",Width=240,Margin=new Thickness(0,4,0,4)};Round(cleanButton);generalSection.Children.Add(cleanButton);
+  cleanButton.Click+=(_,_)=>{try{
+   var running=Environment.ProcessPath??"";
+   if(!string.Equals(running,System.IO.Path.Combine(installFolder,"EclipseIsland.exe"),StringComparison.OrdinalIgnoreCase)){installInfo.Text="Launch the permanent installation before cleaning old copies.";return;}
+   var downloads=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads");
+   var candidates=new System.Collections.Generic.List<string>();
+   foreach(var dir in System.IO.Directory.EnumerateDirectories(downloads)){
+    if(!System.Text.RegularExpressions.Regex.IsMatch(System.IO.Path.GetFileName(dir),@"\AEclipseIsland-6\.1\.0-alpha-win-x64(?: \([0-9]+\))?\z",System.Text.RegularExpressions.RegexOptions.IgnoreCase))continue;
+    if((System.IO.File.GetAttributes(dir)&System.IO.FileAttributes.ReparsePoint)!=0||!System.IO.File.Exists(System.IO.Path.Combine(dir,"EclipseIsland.exe")))continue;
+    candidates.Add(dir);
+   }
+   if(candidates.Count==0){installInfo.Text="No matching old beta folders found.";return;}
+   // Open Explorer for review rather than recursively deleting user-owned folders.
+   installInfo.Text=candidates.Count+" old beta folders found. Review and recycle only the copies you no longer need.";
+   System.Windows.MessageBox.Show(string.Join("\n",candidates)+"\n\nReview these folders in Downloads. No files have been deleted.","Review old Eclipse installations");
+   System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(downloads){UseShellExecute=true});
+  }catch{installInfo.Text="Could not scan Downloads."; }};
   const string startupName="EclipseIslandStandalone";
   const string startupKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
   string StartupCommand()=>"\""+Environment.ProcessPath+"\" --startup";
