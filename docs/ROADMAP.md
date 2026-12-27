@@ -107,3 +107,11 @@ Reference: https://notchpixel.com/ (public feature descriptions only; original E
 - Read only while the hardware page is visible, less frequently during gaming; pause in safe mode and mark stale captures. Local fixed drives only, bounded tail reads, no automatic collector install or network upload.
 - Tested parser scenarios are part of smoke test; manually verify with live captures, multi-game capture, stopped log, and reconnect behavior on Windows before publishing. Existing signed automatic update channel is unchanged.
 - PresentMon column documentation: https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md
+
+
+### Owner license management inside Eclipse
+- Separate owner page, authenticated using browser-based GitHub OAuth or Cloudflare Access with server-side owner allowlist and short-lived scoped sessions. No embedded administrator secret or trust in local UI flags.
+- Server-side admin endpoints for listing redacted license records, creating cryptographically random keys (shown once), renewing expiry, revoking, and resetting device binding with generation increment. Use parameterized D1 queries, authorization on every request, rate limits and audit records.
+- Create durations 1, 7, 30, 90, 365 days or custom expiry; renew from the later of current expiry or server time. Explicit confirmation for revocation and device reset. Do not silently un-revoke licenses on renewal.
+- Existing signed offline grants may remain valid until expiry; disclose this limit. Never expose stored license hashes, signing keys or database credentials to clients.
+- Gate release on authorization, expiry, renewal, revocation, replay and device-reset tests. Backend deployment and owner authentication are required before enabling mutation controls.
