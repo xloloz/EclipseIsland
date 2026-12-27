@@ -147,6 +147,8 @@ jobs:
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Beta reporting test failed, exit $($p.ExitCode)" }
           node tests/beta-performance-receiver.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Server-side beta handler test failed' }
+          node tests/licensed-report-relay.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Licensed relay security regression test failed' }
       - name: Test isolated executable and permanent installation
         shell: pwsh
         run: |
@@ -172,13 +174,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.36 opt-in beta performance reporting'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.37 automatic licensed diagnostics relay'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.36'
+      BETA_VERSION: '6.1.8.37'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -214,5 +216,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Opt-in beta performance reporting adds separately consented privacy-minimized session summaries, stable-sample gating, limited frequency and explicit receiver acknowledgment. Existing crash credentials and crash reporting remain unchanged. The receiver requires the compatible server handler to be deployed before automatic delivery can succeed. No extra polling or hardware scanning. Preserves Spotify, installer, licensing and signed updates. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Automatic license-authorized diagnostics: existing users keep their saved reporting choices; fresh testers can consent during initial activation. Reports authenticate through the existing TPM-bound license and a report-specific one-time proof. No invitations or separate Cloudflare tokens required for the default receiver after deploying the licensing Worker and DIAGNOSTICS service binding. Existing custom receiver options, crash and performance schemas, license policy, signed updates and permanent installation are preserved. Offline or missing relay service does not prevent license verification. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }

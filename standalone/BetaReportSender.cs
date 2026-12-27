@@ -34,18 +34,18 @@ internal sealed class BetaReportSender
             ticks>now.Ticks-TimeSpan.FromMinutes(30).Ticks;
     }
     internal async Task Tick(bool consent,bool configured,bool monitoring,BetaDiagnostics data,Version version,Version windows,
-        Func<Uri> endpoint,Action<HttpRequestMessage> auth)
+        Func<Uri> endpoint,Action<HttpRequestMessage> auth,Func<string,CancellationToken,Task<HttpResponseMessage>>? relay=null)
     {
         if(busy)return;
         if(!consent){CancelPending();Status="Performance reporting off";return;}
-        if(!configured){CancelPending();Status="Waiting for a private tester invitation";return;}
+        if(!configured){CancelPending();Status="Waiting for license or custom receiver credentials";return;}
         if(!monitoring){CancelPending();Status="Paused with resource monitoring";return;}
         if(sent){Status="Performance report accepted this session";return;}
         if(!data.ReadyToShare()){Status="Waiting for stable desktop/game samples";return;}
         var now=DateTime.UtcNow;
         if(now<nextAttempt)return;
         busy=true;
-        using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(relay==null?12:22));
         active=cancel;
         try
         {
@@ -56,10 +56,19 @@ internal sealed class BetaReportSender
             pendingBody??=data.UploadJson(version,windows,pendingId);
             string reportId=pendingId,body=pendingBody;
             nextAttempt=now.AddMinutes(10);
-            using var handler=new HttpClientHandler{AllowAutoRedirect=false};
-            using var http=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(10)};
             Status="Sending performance summary…";
-            var result=await Send(http,uri,body,reportId,auth,cancel.Token);
+            string result;
+            if(relay!=null)
+            {
+                using var response=await relay(body,cancel.Token);
+                result=await ReadAcknowledgment(response,reportId,cancel.Token);
+            }
+            else
+            {
+                using var handler=new HttpClientHandler{AllowAutoRedirect=false};
+                using var http=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(10)};
+                result=await Send(http,uri,body,reportId,auth,cancel.Token);
+            }
             if(cancel.IsCancellationRequested)return;
             if(result=="accepted")
             {
@@ -81,9 +90,14 @@ internal sealed class BetaReportSender
         using var request=new HttpRequestMessage(HttpMethod.Post,uri){Content=new StringContent(json,Encoding.UTF8,"application/json")};
         auth(request);
         using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancel);
+        return await ReadAcknowledgment(response,id,cancel);
+    }
+    internal static async Task<string> ReadAcknowledgment(HttpResponseMessage response,string id,CancellationToken cancel)
+    {
         int status=(int)response.StatusCode;
-        if(status==401||status==403)return "Performance report denied · check tester credentials";
+        if(status==401||status==403)return "Performance report denied · check license or custom credentials";
         if(status==400||status==404||status==422)return "Performance report not accepted · receiver update may be required";
+        if(status==503)return "Reporting service unavailable · check licensing relay or receiver";
         if(status!=200&&status!=201)return "Performance receiver HTTP "+status+" · will retry";
         // Do not mistake a sign-in page, generic success, or crash report receipt for acceptance.
         using var stream=await response.Content.ReadAsStreamAsync(cancel);

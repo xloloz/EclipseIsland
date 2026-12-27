@@ -42,6 +42,7 @@ internal static class Program {
    for(int attempt=0;attempt<5;attempt++){try{System.IO.File.Delete(backup);break;}catch(System.IO.IOException){System.Threading.Thread.Sleep(500);}catch(UnauthorizedAccessException){break;}}
   }catch(Exception ex){System.Windows.MessageBox.Show("Eclipse update could not be installed: "+ex.Message);}
  }
+ static bool InitialReportingConsent=false;
  static bool OfflineLicense=false;
  static long OfflineExpires=0;
  static long LicenseExpires=0;
@@ -116,7 +117,8 @@ internal static class Program {
  }
  static bool RequireLicense(string[] args){
   var path=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","license-v1.dat");
-  var gate=new Window{Title="Eclipse Island | Activation",Width=490,Height=620,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,Foreground=Brushes.White};
+  bool newTester=!System.IO.File.Exists(path)&&!System.IO.File.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!,"settings.json"));
+  var gate=new Window{Title="Eclipse Island | Activation",Width=490,Height=newTester?710:620,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,Foreground=Brushes.White};
   var shell=new Border{CornerRadius=new CornerRadius(26),BorderThickness=new Thickness(1),BorderBrush=new SolidColorBrush(Color.FromRgb(57,53,75)),Background=new LinearGradientBrush(Color.FromRgb(35,30,52),Color.FromRgb(14,15,21),90)};
   gate.Content=shell;
   var body=new StackPanel{Margin=new Thickness(32)};shell.Child=body;
@@ -127,7 +129,7 @@ internal static class Program {
   gate.PreviewMouseLeftButtonDown+=(_,e)=>{
    var node=e.OriginalSource as DependencyObject;
    while(node!=null){
-    if(node==close||node is Button||node is PasswordBox||node is TextBox)return;
+    if(node==close||node is Button||node is PasswordBox||node is TextBox||node is CheckBox)return;
     node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
    }
    try{gate.DragMove();}catch(InvalidOperationException){}
@@ -144,6 +146,9 @@ internal static class Program {
   body.Children.Add(new TextBlock{Text="LICENSE KEY",FontSize=11,Foreground=Brushes.Silver,Margin=new Thickness(0,0,0,7)});
   var input=new PasswordBox{MaxLength=64,Height=36,Background=Brushes.Transparent,Foreground=Brushes.White,BorderThickness=new Thickness(0),Padding=new Thickness(10,7,10,0)};
   body.Children.Add(new Border{CornerRadius=new CornerRadius(10),Background=new SolidColorBrush(Color.FromRgb(25,25,36)),BorderBrush=new SolidColorBrush(Color.FromRgb(65,61,83)),BorderThickness=new Thickness(1),Child=input});
+  var firstReportConsent=new CheckBox{Foreground=Brushes.Silver,IsChecked=false,Visibility=newTester?Visibility.Visible:Visibility.Collapsed,
+   Margin=new Thickness(0,12,0,0),Content=new TextBlock{Text="Share optional crash and performance diagnostics automatically. Only exception types, versions, broad hardware and aggregate usage are reported. Turn off anytime in Recovery.",TextWrapping=TextWrapping.Wrap,Width=365,Foreground=Brushes.Silver,FontSize=11}};
+  body.Children.Add(firstReportConsent);
   var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Silver,FontSize=12,MinHeight=36,Margin=new Thickness(0,10,0,8)};body.Children.Add(status);
   Button GateButton(string label,bool primary){
    var button=new Button{Content=label,Height=40,Foreground=Brushes.White,Background=new SolidColorBrush(primary?Color.FromRgb(101,79,189):Color.FromRgb(35,34,48)),FontWeight=FontWeights.SemiBold};
@@ -156,7 +161,7 @@ internal static class Program {
   async System.Threading.Tasks.Task Check(){
    if(busy||closed)return;busy=true;activate.IsEnabled=false;input.IsEnabled=false;status.Text="Verifying securely…";
    string entered=input.Password.Trim();input.Clear();
-   try{var username=usernameInput.Text.Trim();if(username.Length>0&&!System.Text.RegularExpressions.Regex.IsMatch(username,@"\A[a-zA-Z0-9_.-]{3,32}\z")){status.Text="Use 3–32 letters, numbers, periods, underscores or hyphens.";return;}await VerifyDeviceLicense(path,entered,username);if(!closed)gate.DialogResult=true;}
+   try{var username=usernameInput.Text.Trim();if(username.Length>0&&!System.Text.RegularExpressions.Regex.IsMatch(username,@"\A[a-zA-Z0-9_.-]{3,32}\z")){status.Text="Use 3–32 letters, numbers, periods, underscores or hyphens.";return;}await VerifyDeviceLicense(path,entered,username);if(!closed){InitialReportingConsent=newTester&&firstReportConsent.IsChecked==true;gate.DialogResult=true;}}
    catch(System.Net.Http.HttpRequestException ex){status.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected. Check expiration, revocation or device binding.":ex.StatusCode.HasValue?"License service returned HTTP "+(int)ex.StatusCode.Value+". Retry or contact support.":"Cannot reach licensing service. Check your connection.";}
    catch(Exception ex){status.Text=ex is InvalidOperationException&&ex.Message=="Enter your individual beta license."?ex.Message:"Verification failed. Check your license, connection and TPM.";}
    finally{busy=false;activate.IsEnabled=true;input.IsEnabled=true;}
@@ -170,7 +175,7 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length>0&&args[0]=="--cpu-sensor-helper"){Environment.ExitCode=args.Length==3?SensorAccessSession.Worker(args[1],args[2]):2;return;}
-  if(args.Length==2&&args[0]=="--beta-reporting-test"){try{System.IO.File.WriteAllText(args[1],BetaReportSender.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+  if(args.Length==2&&args[0]=="--beta-reporting-test"){try{System.IO.File.WriteAllText(args[1],BetaReportSender.SelfTest()+"\n"+LicensedReportTransport.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--beta-diagnostics-test"){try{System.IO.File.WriteAllText(args[1],BetaDiagnostics.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--permanent-installer-test"){try{System.IO.File.WriteAllText(args[1],PermanentInstaller.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--spotify-media-test"){try{System.IO.File.WriteAllText(args[1],SpotifyMediaSelection.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -505,6 +510,7 @@ internal static class Program {
   bool firstLaunch=settingsLoad.FirstLaunch;
   var prefs=settingsLoad.Preferences;
   bool defaultsChanged=StartupReadiness.ApplyDefaults(prefs,firstLaunch);
+  if(firstLaunch&&InitialReportingConsent){prefs["remoteDiagnostics"]=true;prefs["remoteBetaDiagnostics"]=true;defaultsChanged=true;}
   bool Enabled(string key)=>!prefs.TryGetValue(key,out bool value)||value;
   autoModuleRecovery=Enabled("smartModuleRecovery");
   var settingsBackupStatus=new TextBlock{Text=settingsLoad.Status,Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap};
@@ -858,17 +864,24 @@ internal static class Program {
   if(!prefs.ContainsKey("remoteDiagnostics"))prefs["remoteDiagnostics"]=false;
   var endpointPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"diagnostics-endpoint.txt");
   // Provision only the public receiver address; never ship a shared service secret.
-  if(!Array.Exists(args,a=>a=="--smoke-test"))try{if(!System.IO.File.Exists(endpointPath)){System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(endpointPath)!);System.IO.File.WriteAllText(endpointPath,"https://eclipse-diagnostics.monzterrocks.workers.dev/report");}}catch{}
+  if(!Array.Exists(args,a=>a=="--smoke-test"))try{if(!System.IO.File.Exists(endpointPath)){System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(endpointPath)!);System.IO.File.WriteAllText(endpointPath,LicensedReportTransport.DefaultReceiver);}}catch{}
   var endpointInput=new TextBox{Margin=new Thickness(0,4,0,4),Text=System.IO.File.Exists(endpointPath)?System.IO.File.ReadAllText(endpointPath).Trim():""};recovery.Children.Add(new TextBlock{Text="Reporting receiver (automatically configured for new installs)",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});recovery.Children.Add(endpointInput);
   var saveEndpoint=new Button{Content="Save reporting endpoint",Width=220};Round(saveEndpoint);recovery.Children.Add(saveEndpoint);
   var credentialPath=endpointPath+".credentials";
+  var reportLicensePath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"license-v1.dat");
+  bool DefaultReportingReceiver(){try{return LicensedReportTransport.IsDefaultReceiver(System.IO.File.ReadAllText(endpointPath).Trim());}catch{return false;}}
+  bool LicensedReporting()=>DefaultReportingReceiver()&&System.IO.File.Exists(reportLicensePath);
+  bool ReportConfigured()=>System.IO.File.Exists(endpointPath)&&(LicensedReporting()||System.IO.File.Exists(credentialPath));
+  System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> LicenseRelay(string report,System.Threading.CancellationToken ct)
+   =>LicensedReportTransport.Send(reportLicensePath,report,ct);
+
   var betaSender=new BetaReportSender(endpointPath+".performance-receipt");
   if(!prefs.ContainsKey("remoteBetaDiagnostics"))prefs["remoteBetaDiagnostics"]=false;
   bool BetaConsent()=>prefs.TryGetValue("remoteBetaDiagnostics",out bool value)&&value;
   var betaConsent=new CheckBox{Content="Send performance summaries automatically",Foreground=Brushes.White,IsChecked=BetaConsent(),Margin=new Thickness(0,6,0,4)};
   var betaDelivery=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,FontSize=12};
   void ShowBetaDelivery(){betaDelivery.Text=!BetaConsent()?"Performance reporting off":
-    !System.IO.File.Exists(credentialPath)||!System.IO.File.Exists(endpointPath)?"Waiting for a private tester invitation":betaSender.Status;}
+    !ReportConfigured()?"Waiting for license or custom receiver credentials":betaSender.Status;}
   void DisableBetaReporting(){betaSender.CancelPending();prefs["remoteBetaDiagnostics"]=false;betaConsent.IsChecked=false;ShowBetaDelivery();}
   betaConsent.Click+=(_,_)=>{
    bool previous=BetaConsent(),next=betaConsent.IsChecked==true;
@@ -890,14 +903,20 @@ internal static class Program {
   var saveCredentials=new Button{Content="Save private service token",Width=230};Round(saveCredentials);recovery.Children.Add(saveCredentials);
   saveCredentials.Click+=(_,_)=>{try{var id=clientIdInput.Text.Trim();var secret=clientSecretInput.Password.Trim();if(!id.EndsWith(".access",StringComparison.Ordinal)||secret.Length<16||!System.IO.File.Exists(endpointPath))throw new InvalidOperationException();var bytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[]{id,secret});try{System.IO.File.WriteAllBytes(credentialPath,System.Security.Cryptography.ProtectedData.Protect(bytes,CredentialEntropy(),System.Security.Cryptography.DataProtectionScope.CurrentUser));}finally{Array.Clear(bytes,0,bytes.Length);}clientSecretInput.Clear();clientIdInput.Clear();recoveryStatus.Text="Service token saved for this Windows user and receiver.";}catch{recoveryStatus.Text="Save receiver first and enter a valid service token."; }};
   var clearCredentials=new Button{Content="Remove saved service token",Width=230};Round(clearCredentials);recovery.Children.Add(clearCredentials);clearCredentials.Click+=(_,_)=>{try{System.IO.File.Delete(credentialPath);prefs["remoteDiagnostics"]=false;DisableBetaReporting();SavePrefs();recoveryStatus.Text="Service token removed; reporting disabled.";}catch{recoveryStatus.Text="Could not remove token."; }};
-  async System.Threading.Tasks.Task TestReceiver(bool submit){
-   try{var uri=new Uri(CredentialScope());if(uri.Scheme!="https"||uri.UserInfo!=""||uri.Query!=""||uri.Fragment!="")throw new InvalidOperationException();
-   using var handler=new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false};using var http=new System.Net.Http.HttpClient(handler){Timeout=TimeSpan.FromSeconds(10)};
+  async System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SubmitReport(string body,System.Threading.CancellationToken cancel){
+   if(LicensedReporting())return await LicenseRelay(body,cancel);
+   var uri=new Uri(CredentialScope());if(!BetaReportSender.ValidEndpoint(uri))throw new InvalidOperationException();
+   using var handler=new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false};using var http=new System.Net.Http.HttpClient(handler){Timeout=TimeSpan.FromSeconds(10),MaxResponseContentBufferSize=32768};
    using var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,uri);AddReportAuth(req);
+   req.Content=new System.Net.Http.StringContent(body,System.Text.Encoding.UTF8,"application/json");
+   return await http.SendAsync(req,cancel);
+  }
+  async System.Threading.Tasks.Task TestReceiver(bool submit){
+   try{using var deadline=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(22));
    var body=submit?System.Text.Json.JsonSerializer.Serialize(new{reportId=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Guid.NewGuid().ToByteArray())),version=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(),crashes=DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ",System.Globalization.CultureInfo.InvariantCulture)+" SimulatedTestException"}):"{}";
-   req.Content=new System.Net.Http.StringContent(body,System.Text.Encoding.UTF8,"application/json");using var response=await http.SendAsync(req);var status=(int)response.StatusCode;var reply=await response.Content.ReadAsStringAsync();
-   recoveryStatus.Text=submit?(status==201?"Test report accepted; check private GitHub issues.":"Test report HTTP "+status):status==400&&reply=="Invalid report"?"Connection and receiver validation passed.":"Connection test HTTP "+status;
-   }catch{recoveryStatus.Text="Test failed; check saved receiver and service token."; }
+   using var response=await SubmitReport(body,deadline.Token);var status=(int)response.StatusCode;var reply=await response.Content.ReadAsStringAsync(deadline.Token);
+   recoveryStatus.Text=submit?(status==201?"Test report accepted; check private GitHub issues.":"Test report HTTP "+status):status==400&&reply=="Invalid report"?"Connection and receiver validation passed.":"Connection test HTTP "+status+(LicensedReporting()?" · check licensing relay deployment/binding.":"");
+   }catch{recoveryStatus.Text="Connection test failed; verify license or custom credentials."; }
   }
   var testConnection=new Button{Content="Test reporting connection",Width=230};Round(testConnection);recovery.Children.Add(testConnection);
   var testReport=new Button{Content="Send simulated crash report",Width=230};Round(testReport);recovery.Children.Add(testReport);
@@ -905,7 +924,7 @@ internal static class Program {
   testReport.Click+=async (_,_)=>{testConnection.IsEnabled=testReport.IsEnabled=false;try{await TestReceiver(true);}finally{testConnection.IsEnabled=testReport.IsEnabled=true;}};
   var remoteConsent=new CheckBox{Content="Send crash timestamps, exception types and Eclipse version to the saved receiver",Foreground=Brushes.White,IsChecked=Enabled("remoteDiagnostics"),Margin=new Thickness(0,6,0,6)};recovery.Children.Add(remoteConsent);clearCredentials.Click+=(_,_)=>{remoteConsent.IsChecked=Enabled("remoteDiagnostics");};remoteConsent.Click+=(_,_)=>{prefs["remoteDiagnostics"]=remoteConsent.IsChecked==true;SavePrefs();};
   saveEndpoint.Click+=(_,_)=>{try{if(!Uri.TryCreate(endpointInput.Text.Trim(),UriKind.Absolute,out var uri)||uri.Scheme!="https"||!string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment)){recoveryStatus.Text="Enter a valid HTTPS receiver without credentials or query parameters.";return;}System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(endpointPath)!);if(!System.IO.File.Exists(endpointPath)||System.IO.File.ReadAllText(endpointPath).Trim()!=uri.AbsoluteUri)System.IO.File.Delete(credentialPath);System.IO.File.WriteAllText(endpointPath,uri.AbsoluteUri);prefs["remoteDiagnostics"]=false;DisableBetaReporting();SavePrefs();remoteConsent.IsChecked=false;recoveryStatus.Text="Receiver saved. Enable reporting only if you trust this receiver.";}catch{recoveryStatus.Text="Could not save receiver.";}};
-  bool reportBusy=false;
+  bool reportBusy=false;DateTime nextCrashReport=DateTime.MinValue;
   // A privately delivered, per-tester invitation is imported only with explicit consent.
   var enrollButton=new Button{Content="Activate beta reporting",Width=230};Round(enrollButton);recovery.Children.Add(enrollButton);
   void ImportInvitation(string file){
@@ -924,16 +943,16 @@ internal static class Program {
    }catch{recoveryStatus.Text="Invitation invalid or receiver not configured. Contact developer.";}
   }
   enrollButton.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFileDialog{Filter="Eclipse invitation (*.eclipse-invite)|*.eclipse-invite"};if(picker.ShowDialog()==true)ImportInvitation(picker.FileName);};
-  if(!Array.Exists(args,a=>a=="--smoke-test")&&!System.IO.File.Exists(credentialPath)){
+  if(!Array.Exists(args,a=>a=="--smoke-test")&&!LicensedReporting()&&!System.IO.File.Exists(credentialPath)){
    var invitation=System.IO.Path.Combine(AppContext.BaseDirectory,"beta.eclipse-invite");
    if(System.IO.File.Exists(invitation))window.Loaded+=(_,_)=>ImportInvitation(invitation);
   }
   var reportTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(2)};
-  reportTimer.Tick+=async (_,_)=>{if(reportBusy||!Enabled("remoteDiagnostics")||!System.IO.File.Exists(credentialPath))return;reportBusy=true;try{if(!System.IO.File.Exists(endpointPath)||!System.IO.File.Exists(crashPath))return;var endpoint=System.IO.File.ReadAllText(endpointPath).Trim();if(!Uri.TryCreate(endpoint,UriKind.Absolute,out var uri)||uri.Scheme!="https"||!string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment))return;var records=new System.Collections.Generic.List<string>();int chars=0;var raw=System.IO.File.ReadAllLines(crashPath);for(int i=raw.Length-1;i>=0&&records.Count<200;i--){var line=raw[i].Trim();if(!System.Text.RegularExpressions.Regex.IsMatch(line,@"^\d{4}-\d\d-\d\dT[0-9:.]+Z [A-Za-z0-9_`]+(?: \| Eclipse \d+(?:\.\d+){1,3})?$"))continue;if(chars+line.Length+1>12000)break;records.Add(line);chars+=line.Length+1;}if(records.Count==0)return;records.Reverse();var history=string.Join("\n",records);var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(endpoint+"\n"+history)));var receipt=endpointPath+".receipt";if(System.IO.File.Exists(receipt)&&System.IO.File.ReadAllText(receipt)==hash)return;using var handler=new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false};using var http=new System.Net.Http.HttpClient(handler){Timeout=TimeSpan.FromSeconds(10)};using var payload=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(new{reportId=hash,version=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(),crashes=history}),System.Text.Encoding.UTF8,"application/json");using var req=new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,uri){Content=payload};AddReportAuth(req);using var response=await http.SendAsync(req);if(response.IsSuccessStatusCode){System.IO.File.WriteAllText(receipt,hash);recoveryStatus.Text="Diagnostic report accepted · "+DateTime.Now.ToString("g");}else recoveryStatus.Text="Diagnostic receiver HTTP "+(int)response.StatusCode+"; "+((int)response.StatusCode==401||(int)response.StatusCode==403?"check or renew tester credentials.":"will retry.");}catch{recoveryStatus.Text="Diagnostic submission failed; will retry.";}finally{reportBusy=false;}};
+  reportTimer.Tick+=async (_,_)=>{if(reportBusy||manualSafeMode||!Enabled("remoteDiagnostics")||!ReportConfigured()||DateTime.UtcNow<nextCrashReport)return;reportBusy=true;try{if(!System.IO.File.Exists(endpointPath)||!System.IO.File.Exists(crashPath))return;var endpoint=System.IO.File.ReadAllText(endpointPath).Trim();if(!Uri.TryCreate(endpoint,UriKind.Absolute,out var uri)||uri.Scheme!="https"||!string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment))return;var records=new System.Collections.Generic.List<string>();int chars=0;var raw=System.IO.File.ReadAllLines(crashPath);for(int i=raw.Length-1;i>=0&&records.Count<200;i--){var line=raw[i].Trim();if(!System.Text.RegularExpressions.Regex.IsMatch(line,@"^\d{4}-\d\d-\d\dT[0-9:.]+Z [A-Za-z0-9_`]+(?: \| Eclipse \d+(?:\.\d+){1,3})?$"))continue;if(chars+line.Length+1>12000)break;records.Add(line);chars+=line.Length+1;}if(records.Count==0)return;records.Reverse();var history=string.Join("\n",records);var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(endpoint+"\n"+history)));var receipt=endpointPath+".receipt";if(System.IO.File.Exists(receipt)&&System.IO.File.ReadAllText(receipt)==hash)return;nextCrashReport=DateTime.UtcNow.AddMinutes(10);using var deadline=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(22));var payload=System.Text.Json.JsonSerializer.Serialize(new{reportId=hash,version=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(),crashes=history});using var response=await SubmitReport(payload,deadline.Token);if(response.IsSuccessStatusCode){System.IO.File.WriteAllText(receipt,hash);recoveryStatus.Text="Diagnostic report accepted · "+DateTime.Now.ToString("g");}else recoveryStatus.Text="Diagnostic receiver HTTP "+(int)response.StatusCode+"; "+((int)response.StatusCode==401||(int)response.StatusCode==403?"verify your license or custom credentials.":"will retry.");}catch{recoveryStatus.Text="Diagnostic submission failed; will retry.";}finally{reportBusy=false;}};
   reportTimer.Tick+=async (_,_)=>{
-   await betaSender.Tick(BetaConsent(),System.IO.File.Exists(credentialPath)&&System.IO.File.Exists(endpointPath),
+   await betaSender.Tick(BetaConsent(),ReportConfigured(),
     Enabled("resourceMonitor")&&!manualSafeMode,betaDiagnostics,System.Reflection.Assembly.GetExecutingAssembly().GetName().Version!,Environment.OSVersion.Version,
-    ()=>new Uri(CredentialScope()),AddReportAuth);
+    ()=>new Uri(CredentialScope()),AddReportAuth,LicensedReporting()?LicenseRelay:null);
    ShowBetaDelivery();
   };
   if(!Array.Exists(args,a=>a=="--smoke-test"))reportTimer.Start();window.Closed+=(_,_)=>{reportTimer.Stop();betaSender.CancelPending();};
@@ -1560,7 +1579,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   openSettings.Content="Open folder";openSettings.Width=116;
   crashHistory.Content="View history";crashHistory.Width=112;
   reportButton.Content="Prepare report";reportButton.Width=132;
-  enrollButton.Content="Activate reporting";enrollButton.Width=165;
+  enrollButton.Content="Custom invitation";enrollButton.Width=165;
   clearHistory.Content="Clear local history";clearHistory.Width=154;
   remoteConsent.Content="Send crash diagnostics";
   safeToggle.Content="Safe mode · disable visual effects";
@@ -1568,11 +1587,14 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   // A saved consent bit is not a claim that credentials or remote delivery work.
   var reportingState=new TextBlock{Foreground=settingsAccent,FontSize=13,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,6)};
   void RefreshReportingState(){
-   bool configured=System.IO.File.Exists(credentialPath)&&System.IO.File.Exists(endpointPath);
-   reportingState.Text=configured?(Enabled("remoteDiagnostics")?"Reporting enabled · saved connection":"Reporting off · connection saved"):(Enabled("remoteDiagnostics")?"Waiting for a reporting invitation or service token":"Reporting not configured");
-   enrollButton.Visibility=configured?Visibility.Collapsed:Visibility.Visible;ShowBetaDelivery();
+   bool configured=ReportConfigured();
+   bool consent=Enabled("remoteDiagnostics")||BetaConsent();
+   reportingState.Text=LicensedReporting()?(consent?"Automatic authorization · device license":"Reporting off · license available"):
+    configured?(consent?"Reporting enabled · custom connection":"Reporting off · custom connection saved"):
+    (consent?"Waiting for license or custom receiver credentials":"Reporting off");
+   enrollButton.Visibility=DefaultReportingReceiver()||configured?Visibility.Collapsed:Visibility.Visible;ShowBetaDelivery();
   }
-  remoteConsent.Click+=(_,_)=>RefreshReportingState();saveCredentials.Click+=(_,_)=>RefreshReportingState();clearCredentials.Click+=(_,_)=>RefreshReportingState();saveEndpoint.Click+=(_,_)=>RefreshReportingState();enrollButton.Click+=(_,_)=>RefreshReportingState();
+  remoteConsent.Click+=(_,_)=>RefreshReportingState();betaConsent.Click+=(_,_)=>RefreshReportingState();saveCredentials.Click+=(_,_)=>RefreshReportingState();clearCredentials.Click+=(_,_)=>RefreshReportingState();saveEndpoint.Click+=(_,_)=>RefreshReportingState();enrollButton.Click+=(_,_)=>RefreshReportingState();
   recovery.IsVisibleChanged+=(_,_)=>{if(recovery.IsVisible)RefreshReportingState();};RefreshReportingState();
   var recoveryFeedbackStyle=new Style(typeof(TextBlock));
   var emptyFeedback=new DataTrigger{Binding=new System.Windows.Data.Binding("Text"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.Self)},Value=""};
@@ -1612,13 +1634,13 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   advancedFeedback.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Text"){Source=recoveryStatus});
   var reportingAdvanced=Advanced("Advanced reporting & local history",
    FieldLabel("Reporting receiver · HTTPS"),endpointInput,saveEndpoint,
-   FieldLabel("Private tester service Client ID"),clientIdInput,
-   FieldLabel("Private tester service Client Secret"),clientSecretInput,
+   FieldLabel("Custom receiver Client ID (not needed for Eclipse reporting)"),clientIdInput,
+   FieldLabel("Custom receiver Client Secret"),clientSecretInput,
    Actions(saveCredentials,clearCredentials),Actions(testConnection,testReport),
    FieldLabel("Local diagnostics"),clearHistory,advancedFeedback);
   var reportingSummary=new DockPanel{LastChildFill=true,Margin=new Thickness(0,0,0,2)};
   enrollButton.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(enrollButton,Dock.Right);reportingSummary.Children.Add(enrollButton);reportingState.VerticalAlignment=VerticalAlignment.Center;reportingSummary.Children.Add(reportingState);
-  recovery.Children.Add(GroupCard("Optional beta reporting",null,reportingSummary,remoteConsent,betaConsent,betaDelivery,CopyText("Crash reports contain timestamps, exception types and version. Performance reports contain broad hardware categories, Windows/app versions, capability checks and aggregate CPU/RAM samples. No account, device name, game name, music, license key or raw inventory is included. The authenticated receiver can associate access with your tester invitation."),reportingAdvanced));
+  recovery.Children.Add(GroupCard("Optional beta reporting",null,reportingSummary,remoteConsent,betaConsent,betaDelivery,CopyText("Crash reports contain timestamps, exception types and version. Performance reports contain broad hardware categories, Windows/app versions, capability checks and aggregate CPU/RAM samples. No account, device name, game name, music, license key or raw inventory is included. The licensing service authorizes your device; the report itself is forwarded without license or device identifiers. Custom receivers can use separate credentials."),reportingAdvanced));
   // Keep every existing action; original receiver/service-token headings are replaced with precise field labels.
 
   ShowSection(0);
