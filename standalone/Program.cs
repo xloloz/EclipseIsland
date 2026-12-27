@@ -46,6 +46,8 @@ internal static class Program {
  static bool OfflineLicense=false;
  static long OfflineExpires=0;
  static long LicenseExpires=0;
+ static bool OwnerAccessGranted=false;
+ static bool OwnerAccessCurrent()=>OwnerNavigation.CanShow(OwnerAccessGranted,OfflineLicense,LicenseExpires,DateTimeOffset.UtcNow.ToUnixTimeSeconds())&&!ClockSuspect();
  static long VerifiedWall=0,VerifiedTick=0;
  static bool ClockSuspect()=>VerifiedWall>0&&DateTimeOffset.UtcNow.ToUnixTimeSeconds()+10<VerifiedWall+Math.Max(0,Environment.TickCount64-VerifiedTick)/1000;
  static void MarkVerifiedClock(){VerifiedWall=DateTimeOffset.UtcNow.ToUnixTimeSeconds();VerifiedTick=Environment.TickCount64;}
@@ -78,6 +80,7 @@ internal static class Program {
   OfflineExpires=expires;
  }
  static async System.Threading.Tasks.Task VerifyDeviceLicense(string licensePath,string entered="",string username=""){
+    OwnerAccessGranted=false;
     var scope=System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1");
     string license=entered;
     if(string.IsNullOrEmpty(license)){if(!System.IO.File.Exists(licensePath)){throw new InvalidOperationException("Enter your individual beta license.");}var clear=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(licensePath),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);try{license=System.Text.Encoding.UTF8.GetString(clear);}finally{Array.Clear(clear,0,clear.Length);}}
@@ -109,6 +112,7 @@ internal static class Program {
      System.IO.File.WriteAllBytes(cache,System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes(json),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));
     }
     LicenseExpires=serverExpiry;MarkVerifiedClock();SaveClock(cache,scope);
+    OwnerAccessGranted=OwnerNavigation.FromVerifiedResponse(result.RootElement,serverExpiry,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     }catch(Exception ex) when(string.IsNullOrEmpty(entered)&&(ex is System.Threading.Tasks.TaskCanceledException||ex is System.Net.Http.HttpRequestException h&&h.StatusCode==null&&h.HttpRequestError is System.Net.Http.HttpRequestError.NameResolutionError or System.Net.Http.HttpRequestError.ConnectionError)){
      CheckOfflineClock(cache,scope);
      var bytes=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(cache),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);
@@ -175,6 +179,7 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length>0&&args[0]=="--cpu-sensor-helper"){Environment.ExitCode=args.Length==3?SensorAccessSession.Worker(args[1],args[2]):2;return;}
+  if(args.Length==2&&args[0]=="--owner-navigation-test"){try{System.IO.File.WriteAllText(args[1],OwnerNavigation.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--beta-reporting-test"){try{System.IO.File.WriteAllText(args[1],BetaReportSender.SelfTest()+"\n"+LicensedReportTransport.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--beta-diagnostics-test"){try{System.IO.File.WriteAllText(args[1],BetaDiagnostics.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--permanent-installer-test"){try{System.IO.File.WriteAllText(args[1],PermanentInstaller.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -1023,6 +1028,7 @@ internal static class Program {
   security.Children.Add(licenseInput);
   var activateLicense=new Button{Content="Activate / verify license",Width=260,Margin=new Thickness(0,4,0,4)};Round(activateLicense);security.Children.Add(activateLicense);
   bool licenseBusy=false;
+  Action? refreshOwnerVisibility=null;
   async System.Threading.Tasks.Task VerifyLicense(string entered=""){
    if(licenseBusy)return;licenseBusy=true;activateLicense.IsEnabled=false;deviceStatus.Text="Verifying license…";
    try{
@@ -1030,12 +1036,12 @@ internal static class Program {
     deviceStatus.Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified online. Device signature accepted. License enforcement is active.\nLast verified: "+DateTime.Now.ToString("g");
    }catch(System.Net.Http.HttpRequestException ex){deviceStatus.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected: check expiration, revocation or device binding.":"License service unavailable or request rejected. Verification not confirmed.";}
    catch{deviceStatus.Text="License verification failed. Check TPM availability and try again.";}
-   finally{licenseBusy=false;activateLicense.IsEnabled=true;}
+   finally{licenseBusy=false;activateLicense.IsEnabled=true;refreshOwnerVisibility?.Invoke();}
   }
   activateLicense.Click+=async (_,_)=>{var entered=licenseInput.Password.Trim();licenseInput.Clear();await VerifyLicense(entered);};
   if(!Array.Exists(args,a=>a=="--smoke-test")){
    var licenseTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};
-   licenseTimer.Tick+=async (_,_)=>{if(licenseBusy)return;licenseBusy=true;try{await VerifyDeviceLicense(licensePath);deviceStatus.Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified online. Last verified: "+DateTime.Now.ToString("g");}catch{app.Shutdown();}finally{licenseBusy=false;}};
+   licenseTimer.Tick+=async (_,_)=>{if(licenseBusy)return;licenseBusy=true;try{await VerifyDeviceLicense(licensePath);deviceStatus.Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified online. Last verified: "+DateTime.Now.ToString("g");}catch{app.Shutdown();}finally{licenseBusy=false;refreshOwnerVisibility?.Invoke();}};
    var expiryTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};expiryTimer.Tick+=(_,_)=>{long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();if(ClockSuspect()||(OfflineLicense&&now>=OfflineExpires)||(LicenseExpires>0&&now>=LicenseExpires)){app.Shutdown();return;}if(!licenseBusy&&OfflineLicense){try{SaveClock(licensePath+".offline",System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1"));}catch{app.Shutdown();}}};
    window.Loaded+=(_,_)=>{licenseTimer.Start();expiryTimer.Start();};window.Closed+=(_,_)=>expiryTimer.Stop();
    window.Closed+=(_,_)=>licenseTimer.Stop();
@@ -1084,7 +1090,10 @@ internal static class Program {
   var settingsBody=new Grid{Background=settingsSurface,Margin=new Thickness(0,2,0,0)};settingsBody.Loaded+=(_,_)=>ApplyDarkScroll(settingsBody);
 settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
   var categories=new StackPanel{Margin=new Thickness(0,4,8,4)};
-  var pages=new (string name,StackPanel panel)[]{("General",generalSection),("Appearance",appearance),("Performance",hardware),("Intelligence",intelligence),("Modules",modules),("Automation",automation),("Permissions",compatibility),("Security",security),("Location",locationPage),("Updates",updateSection),("Recovery",recovery)};
+  var ownerPage=new StackPanel();
+  var ownerOpenButton=new Button{Content="Open secure Owner Center",MinHeight=38};
+  var pages=new (string name,StackPanel panel)[]{("General",generalSection),("Appearance",appearance),("Performance",hardware),("Intelligence",intelligence),("Modules",modules),("Automation",automation),("Permissions",compatibility),("Security",security),("Location",locationPage),("Updates",updateSection),("Recovery",recovery),("Owner",ownerPage)};
+  int ownerIndex=pages.Length-1,activeSettingsIndex=0;
   var pageHost=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch};
   var settingsButtonTemplate=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
 <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type Button}">
@@ -1150,7 +1159,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
     c.Template=settingsSwitchTemplate;c.HorizontalAlignment=HorizontalAlignment.Stretch;c.HorizontalContentAlignment=HorizontalAlignment.Stretch;c.MinHeight=38;c.Margin=new Thickness(0,1,0,1);c.Cursor=System.Windows.Input.Cursors.Hand;
    }
    if(parent is Expander ex){ex.Template=settingsExpanderTemplate;ex.Foreground=settingsAccent;ex.Margin=new Thickness(0,6,0,2);}
-   if(parent is Button b&&b.Content is string){b.HorizontalAlignment=HorizontalAlignment.Left;b.MaxWidth=320;StyleSettingsButton(b,b==connectSpotify||b==checkAccess||b==exportSettings||b==updateButton||b==analyze);}
+   if(parent is Button b&&b.Content is string){b.HorizontalAlignment=HorizontalAlignment.Left;b.MaxWidth=320;StyleSettingsButton(b,b==connectSpotify||b==checkAccess||b==exportSettings||b==updateButton||b==analyze||b==ownerOpenButton);}
    if(parent is TextBox tb){tb.Foreground=Brushes.White;tb.Background=settingsCard;tb.BorderBrush=settingsEdge;tb.Padding=new Thickness(8,5,8,5);tb.MinHeight=32;tb.FontSize=13;}
    if(parent is PasswordBox pb){pb.Foreground=Brushes.White;pb.Background=settingsCard;pb.BorderBrush=settingsEdge;pb.Padding=new Thickness(8,5,8,5);pb.MinHeight=32;}
    if(parent is Panel pnl)foreach(UIElement item in pnl.Children)PolishSettings(item);
@@ -1160,7 +1169,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   var navButtons=new System.Collections.Generic.List<Button>();
   var sectionTitle=new TextBlock{Foreground=Brushes.White,FontSize=22,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,12)};
   Action? detailScrollReset=null;
-  void ShowSection(int index){pageHost.Content=null;foreach(var entry in pages)entry.panel.Visibility=Visibility.Visible;pageHost.Content=pages[index].panel;PolishSettings(pages[index].panel);detailScrollReset?.Invoke();sectionTitle.Text=pages[index].name;window.Dispatcher.BeginInvoke(new Action(()=>ApplyDarkScroll(settingsBody)),System.Windows.Threading.DispatcherPriority.Loaded);for(int j=0;j<navButtons.Count;j++){navButtons[j].Foreground=j==index?new SolidColorBrush(Color.FromRgb(175,160,255)):Brushes.White;navButtons[j].FontWeight=j==index?FontWeights.SemiBold:FontWeights.Normal;navButtons[j].Background=j==index?new SolidColorBrush(Color.FromRgb(45,39,68)):Brushes.Transparent;navButtons[j].BorderBrush=j==index?settingsAccent:Brushes.Transparent;}if(pages[index].name=="Permissions")_ = CheckAccess();}
+  void ShowSection(int index){if(index==ownerIndex&&!OwnerAccessCurrent())index=0;activeSettingsIndex=index;pageHost.Content=null;foreach(var entry in pages)entry.panel.Visibility=Visibility.Visible;pageHost.Content=pages[index].panel;PolishSettings(pages[index].panel);detailScrollReset?.Invoke();sectionTitle.Text=pages[index].name;window.Dispatcher.BeginInvoke(new Action(()=>ApplyDarkScroll(settingsBody)),System.Windows.Threading.DispatcherPriority.Loaded);for(int j=0;j<navButtons.Count;j++){navButtons[j].Foreground=j==index?new SolidColorBrush(Color.FromRgb(175,160,255)):Brushes.White;navButtons[j].FontWeight=j==index?FontWeights.SemiBold:FontWeights.Normal;navButtons[j].Background=j==index?new SolidColorBrush(Color.FromRgb(45,39,68)):Brushes.Transparent;navButtons[j].BorderBrush=j==index?settingsAccent:Brushes.Transparent;}if(pages[index].name=="Permissions")_ = CheckAccess();}
   var navTemplate=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
 <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type Button}">
  <Border x:Name="Nav" Background="{TemplateBinding Background}" CornerRadius="8" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="10,0,8,0"><ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/></Border>
@@ -1170,7 +1179,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
  </ControlTemplate.Triggers>
 </ControlTemplate>
 """);
-  string[] navGlyphs={"","","","","","","","","","",""};
+  string[] navGlyphs={"","","","","","","","","","","",""};
   for(int i=0;i<pages.Length;i++){
    int index=i;var item=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
    item.Children.Add(new TextBlock{Text=navGlyphs[i],FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=15,Width=25,VerticalAlignment=VerticalAlignment.Center});
@@ -1178,6 +1187,8 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    var b=new Button{Content=item,Height=36,Margin=new Thickness(0,1,0,1),Template=navTemplate,Background=Brushes.Transparent,BorderBrush=Brushes.Transparent,BorderThickness=new Thickness(3,0,0,0),Foreground=Brushes.White,HorizontalAlignment=HorizontalAlignment.Stretch,Cursor=System.Windows.Input.Cursors.Hand};
    System.Windows.Automation.AutomationProperties.SetName(b,pages[i].name);b.Click+=(_,_)=>ShowSection(index);navButtons.Add(b);categories.Children.Add(b);
   }
+  refreshOwnerVisibility=()=>OwnerNavigation.Apply(navButtons[ownerIndex],OwnerAccessCurrent(),activeSettingsIndex==ownerIndex,()=>ShowSection(0));
+  refreshOwnerVisibility();
   var detail=new StackPanel{Margin=new Thickness(10,4,10,6)};detail.Children.Add(sectionTitle);detail.Children.Add(pageHost);
   settingsBody.Children.Add(new ScrollViewer{Content=categories,Height=settingsViewport,Template=settingsScrollTemplate,Background=Brushes.Transparent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
   var detailScroll=new ScrollViewer{Content=detail,Height=settingsViewport,Template=settingsScrollTemplate,Background=Brushes.Transparent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Margin=new Thickness(8,0,0,0)};
@@ -1705,13 +1716,18 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   recovery.Children.Add(GroupCard("Optional beta reporting",null,reportingSummary,remoteConsent,betaConsent,betaDelivery,CopyText("Crash reports contain timestamps, exception types and version. Performance reports contain broad hardware categories, Windows/app versions, capability checks and aggregate CPU/RAM samples. No account, device name, game name, music, license key or raw inventory is included. The licensing service authorizes your device; the report itself is forwarded without license or device identifiers. Custom receivers can use separate credentials."),reportingAdvanced));
   // Keep every existing action; original receiver/service-token headings are replaced with precise field labels.
 
+  var ownerStatus=new TextBlock{Text="Owner license verified online",Foreground=Brushes.LightGreen,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};
+  var ownerLaunchStatus=CopyText("");
+  ownerOpenButton.Click+=(_,_)=>{if(!OwnerAccessCurrent()){refreshOwnerVisibility?.Invoke();return;}try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(OwnerNavigation.CenterUrl){UseShellExecute=true});ownerLaunchStatus.Text="Opened in your browser. Cloudflare Access may ask you to sign in.";}catch{ownerLaunchStatus.Text="Could not open your browser. Try again.";}};
+  ownerPage.Children.Add(GroupCard("Owner Center","Manage your private beta from the protected owner dashboard.",ownerStatus,ownerOpenButton,ownerLaunchStatus));
+  ownerPage.Children.Add(GroupCard("License management",null,CopyText("Create individual tester licenses · renew or revoke access · reset device bindings · manage tester names.")));
   ShowSection(0);
   if (Array.Exists(args,a=>a=="--smoke-test")) {
    window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); SelectTab(2); ShowSection(2); cpuCard.Add(50,"50%"); ramCard.Add(75,"75%"); var finish=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};finish.Tick+=(_,_)=>{finish.Stop();
     try{
-     foreach(var entry in pages){int index=Array.FindIndex(pages,p=>p.name==entry.name);ShowSection(index);settingsBody.UpdateLayout();bubble.UpdateLayout();
+     foreach(var entry in pages){int index=Array.FindIndex(pages,p=>p.name==entry.name);if(index==ownerIndex&&!OwnerAccessCurrent())continue;ShowSection(index);settingsBody.UpdateLayout();bubble.UpdateLayout();
       var footerBounds=saveFooter.TransformToAncestor(bubble).TransformBounds(new Rect(new Point(),saveFooter.RenderSize));
-      if(saveFooter.ActualHeight<=0||footerBounds.Bottom>bubble.ActualHeight+1||navButtons.Count!=11||pageHost.Content!=entry.panel)throw new InvalidOperationException("Settings layout: "+entry.name);
+      if(saveFooter.ActualHeight<=0||footerBounds.Bottom>bubble.ActualHeight+1||navButtons.Count!=12||navButtons.Count(b=>b.Visibility==Visibility.Visible)!=(OwnerAccessCurrent()?12:11)||pageHost.Content!=entry.panel)throw new InvalidOperationException("Settings layout: "+entry.name);
      }
      ShowSection(10);settingsBody.UpdateLayout();
      if(moduleAdvanced.IsExpanded||retryButton.IsVisible||!smartRecoveryToggle.IsVisible||!settingsBackupStatus.IsVisible)throw new InvalidOperationException("Smart Recovery default disclosure");

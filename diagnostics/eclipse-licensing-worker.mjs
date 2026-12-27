@@ -225,7 +225,8 @@ export default {
    const result={
     active:true,
     expiresAt:license.expires_at,
-    username:license.username
+    username:license.username,
+    ownerAccess:typeof env.OWNER_LICENSE_ID==="string" && env.OWNER_LICENSE_ID.length>0 && String(license.id)===env.OWNER_LICENSE_ID
    };
 
    if(env.OFFLINE_SIGNING_KEY){

@@ -39,6 +39,14 @@ jobs:
           $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList '--smoke-test' -PassThru
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Exit timed out' }
           if ($p.ExitCode -ne 0) { throw "Exit code $($p.ExitCode)" }
+      - name: Test authenticated owner navigation
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-owner-navigation-test.txt'
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--owner-navigation-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Owner navigation test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Owner navigation test failed, exit $($p.ExitCode)" }
       - name: Test live component counters and shared cache
         shell: pwsh
         run: |
@@ -176,13 +184,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.39 gaming update policy and launcher detection'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.40 authenticated owner navigation'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.39'
+      BETA_VERSION: '6.1.8.40'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -218,5 +226,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Gaming update preference now controls both update checks and automatic installation. Immediate installation plus defer off allows verified updates during gameplay; idle-only and existing saved preferences remain respected. Expanded detection covers visible Steam games on secondary drives, Epic and GOG installation metadata, common Xbox, EA, Ubisoft, Battle.net, Rockstar, Riot and other game library folders. Local game titles are shown in Gaming, and a configurable one-time preview opens without stealing focus. No process injection or game termination. Existing Spotify recovery, signed manifests, permanent installation, license policy and diagnostics are preserved. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Owner-only Control Center navigation appears after successful online verification of the explicitly configured owner license ID. Opens the existing Cloudflare Access-protected Owner Center; regular users, offline authorization, expired or unverified licenses do not expose the tab. No admin secrets are embedded. Requires the updated licensing Worker and OWNER_LICENSE_ID binding. Existing gaming detection, update preferences, Spotify controls, signed manifests, permanent installation and diagnostics remain unchanged. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
