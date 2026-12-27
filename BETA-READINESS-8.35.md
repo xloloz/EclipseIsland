@@ -1,0 +1,12 @@
+# Eclipse Island 6.1.8.35 — closed beta readiness
+Open **Control Center → Performance → Beta diagnostics**. Existing compatibility setup and inventory scans supply CPU/GPU vendor categories, available audio output, writable installation target, renderer tier and optional CPU driver readiness. Actual Gaming page probes supply GPU counter, temperature and DirectX presented FPS availability. Missing, paused, waiting and permission/driver-dependent measurements are not falsely marked supported. The report never triggers optional hardware access or elevates the app.
+
+Existing SystemTelemetry samples are reused: separate desktop, desktop reduced, gaming normal and gaming reduced contexts. CPU is the Eclipse process's percentage of available logical processors; RAM is working set. Reports give interval-weighted average, peak sampled interval, covered seconds and sample count. First readings, changes of context, long gaps and invalid measurements are excluded. A minimum of three intervals and 30 seconds marks a sufficient initial sample, not a pass/fail performance benchmark. Session counters stay in memory and honor resource monitoring/safe mode; no new poller, forced graphics load, stress test or upload. Child helper and game processes are excluded. UI startup is measured after the existing license check.
+
+## Test on real PCs
+1. Install or update using the signed beta. Leave Eclipse running on the desktop for 1–2 minutes.
+2. Start a supported game and play for 1–2 minutes. Open Gaming to check already-enabled optional sensor and FPS readings; do not disable Windows security or install a driver just for testing.
+3. Open Control Center → Performance → Beta diagnostics. Select Copy beta report; review before sharing with the owner. Select Reset measurements to begin another session.
+4. Owner compares reports across AMD/Intel CPU and NVIDIA/AMD/Intel GPU combinations. Record the app version and any issue. CI uses vendor classification fixtures, real Windows process counters, the existing sensor/audio/installer tests and signed publication; it does not emulate or certify physical GPU compatibility.
+
+The report contains operating system version, app version, broad vendor categories, logical processor count, RAM capacity and aggregate performance/status. It does not include raw inventory, user/device names, game names, track names, identifiers, credentials or license keys. Copy is only on explicit click, nothing is automatically sent. Existing licensing, crash-report consent, Spotify appearance and permanent installation are preserved.
