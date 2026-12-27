@@ -596,9 +596,7 @@ internal static class Program {
    window.Loaded+=(_,_)=>{licenseTimer.Start();expiryTimer.Start();};window.Closed+=(_,_)=>expiryTimer.Stop();
    window.Closed+=(_,_)=>licenseTimer.Stop();
   }
-  security.Children.Add(new TextBlock{Text="Owner Control Center · secure web administration",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
-  security.Children.Add(new TextBlock{Text="Manage licenses, usernames, renewals and device locks through the Owner Center in your browser. GitHub and Cloudflare enforce account permissions. Eclipse does not store administrator tokens or grant owner access.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
-  foreach(var item in new[]{("Manage licenses · Owner Center","https://eclipse-owner.monzterrocks.workers.dev/"),("Private crash reports","https://github.com/xloloz/EclipseDiagnostics/issues"),("Manage beta releases","https://github.com/xloloz/EclipseIsland/releases"),("Build and signing status","https://github.com/xloloz/EclipseIsland/actions"),("Reporting access and revocation","https://one.dash.cloudflare.com/"),("Worker security and rate limits","https://dash.cloudflare.com/")}){var adminLink=new Button{Content=item.Item1,Width=260,Margin=new Thickness(0,4,0,4)};Round(adminLink);security.Children.Add(adminLink);adminLink.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.Item2){UseShellExecute=true});}catch{firewallStatus.Text="Could not open management page.";}};}
+  // Owner administration is exclusively hosted by the authenticated Cloudflare Owner Center.
 
   var locationPage=new StackPanel();
   var locationPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"city.txt");
