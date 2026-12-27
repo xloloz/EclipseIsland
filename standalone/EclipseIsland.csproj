@@ -12,4 +12,5 @@
   <ItemGroup Condition="Exists('UpdatePublicKey.xml')"><EmbeddedResource Include="UpdatePublicKey.xml" LogicalName="Eclipse.UpdatePublicKey.xml" /></ItemGroup>
   <ItemGroup><PackageReference Include="SkiaSharp.Views.WPF" Version="3.119.1" /></ItemGroup>
   <ItemGroup><PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" /></ItemGroup>
+  <ItemGroup><PackageReference Include="LibreHardwareMonitorLib" Version="0.9.4" /></ItemGroup>
 </Project>
