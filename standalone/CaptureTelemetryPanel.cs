@@ -25,6 +25,9 @@ internal sealed class CaptureTelemetryPanel : StackPanel
     private long lastPresentLength = -1, lastTempLength = -1;
     private DateTime presentChangedAt, tempChangedAt;
     private bool busy;
+    private bool autoConnect = true;
+    private DateTime nextDiscovery;
+    private bool autoGame = true;
     private int tempColumn = -1;
     private string? chosenColumn;
     private bool loadingColumns;
@@ -43,9 +46,11 @@ internal sealed class CaptureTelemetryPanel : StackPanel
         this.gaming = gaming;
         Children.Add(new TextBlock { Text = "Optional live game & CPU sensors", Foreground = Brushes.White,
             FontWeight = FontWeights.SemiBold, FontSize = 16, Margin = new Thickness(0, 10, 0, 4) });
-        Children.Add(Note("Connect local CSV logs from PresentMon or HWiNFO. Eclipse reads them only while this panel is visible. No files or readings are uploaded."));
+        Children.Add(Note("Automatically find recent compatible CSV logs in Documents, Downloads and the Eclipse capture folder. Capture tools must already be logging. No readings are uploaded."));
         presentSource = Note("PresentMon: not connected");
         Children.Add(presentSource);
+        var automatic = new CheckBox { Content="Automatically connect local capture logs", IsChecked=true, Foreground=Brushes.White }; Children.Add(automatic);
+        automatic.Checked+=(_,_)=>{autoConnect=true;nextDiscovery=DateTime.MinValue;}; automatic.Unchecked+=(_,_)=>autoConnect=false;
         var pickPresent = ActionButton("Connect PresentMon CSV");
         Children.Add(pickPresent);
         Children.Add(Note("Exact game executable name (including .exe)"));
@@ -57,6 +62,7 @@ internal sealed class CaptureTelemetryPanel : StackPanel
         var canvas=new Canvas{Width=300,Height=62,ClipToBounds=true,Background=new SolidColorBrush(Color.FromRgb(26,28,36))};
         frameTrace=new Polyline{Stroke=new SolidColorBrush(Color.FromRgb(116,183,255)),StrokeThickness=1.7};
         canvas.Children.Add(frameTrace);Children.Add(new Viewbox{Child=canvas,Height=62,Stretch=Stretch.Fill});
+        var detectGame = new CheckBox { Content="Automatically select a captured game (when unambiguous)", IsChecked=true, Foreground=Brushes.White }; Children.Add(detectGame); detectGame.Checked+=(_,_)=>autoGame=true;detectGame.Unchecked+=(_,_)=>autoGame=false;
         gameName.TextChanged+=(_,_)=>{lastFrameSignature=null;fps.Text="Waiting for matching frame samples…";ClearGraph();};
         tempSource = Note("CPU temperature log: not connected");Children.Add(tempSource);
         var pickTemp = ActionButton("Connect HWiNFO CSV");Children.Add(pickTemp);
@@ -76,9 +82,37 @@ internal sealed class CaptureTelemetryPanel : StackPanel
         tempColumns.SelectionChanged += async (_,_) => { if (loadingColumns) return;
             if (tempColumns.SelectedItem is SensorChoice choice) { tempColumn=choice.Index;chosenColumn=choice.Name; }
             else { tempColumn=-1;chosenColumn=null; } await Refresh(); };
-        disconnect.Click += (_,_) => { presentPath=tempPath=null;tempColumn=-1;chosenColumn=null;tempColumns.Items.Clear();
+        disconnect.Click += (_,_) => { automatic.IsChecked=false; presentPath=tempPath=null;tempColumn=-1;chosenColumn=null;tempColumns.Items.Clear();
             presentSource.Text="PresentMon: not connected";tempSource.Text="CPU temperature log: not connected";
             fps.Text="Presented FPS / frame time unavailable";temperature.Text="CPU temperature unavailable";lastFrameSignature=null;ClearGraph(); };
+    }
+    private static string? TryChooseGame(CaptureTelemetry.Capture capture)
+    {
+        int col=Array.FindIndex(capture.Columns,x=>x.Equals("Application",StringComparison.OrdinalIgnoreCase));
+        if(col<0)return null;
+        var names=capture.Rows.Select(x=>x[col]).Where(x=>x.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        return names.Length==1?names[0]:null;
+    }
+    private static (string? present,string? temp) Discover()
+    {
+        string? present=null,temp=null;
+        var roots=new[]{Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","Captures")};
+        foreach(var root in roots)
+        {
+            try {
+                if(!Directory.Exists(root)||new DriveInfo(Path.GetPathRoot(root)!).DriveType!=DriveType.Fixed||(File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0)continue;
+                foreach(var file in Directory.EnumerateFiles(root,"*.csv").Take(100).Select(x=>new FileInfo(x)).Where(x=>(x.Attributes&FileAttributes.ReparsePoint)==0&&DateTime.UtcNow-x.LastWriteTimeUtc<TimeSpan.FromSeconds(15)).OrderByDescending(x=>x.LastWriteTimeUtc).Take(8))
+                {
+                    try {
+                        var cap=CaptureTelemetry.Read(file.FullName);
+                        if(present==null&&new[]{"Application","ProcessID","SwapChainAddress","MsBetweenPresents"}.All(x=>cap.Columns.Contains(x,StringComparer.OrdinalIgnoreCase)))present=file.FullName;
+                        if(temp==null&&cap.Columns.Any(x=>CaptureTelemetry.IsTemperatureColumn(x)&&(x.Contains("Tctl/Tdie",StringComparison.OrdinalIgnoreCase)||x.Contains("CPU Package",StringComparison.OrdinalIgnoreCase))))temp=file.FullName;
+                    }catch{}
+                    if(present!=null&&temp!=null)return(present,temp);
+                }
+            }catch{}
+        }
+        return(present,temp);
     }
     private sealed record SensorChoice(int Index, string Name)
     {
@@ -115,6 +149,14 @@ internal sealed class CaptureTelemetryPanel : StackPanel
         busy=true;
         try
         {
+            if(autoConnect && DateTime.UtcNow>=nextDiscovery && (presentPath==null||tempPath==null))
+            {
+                nextDiscovery=DateTime.UtcNow.AddSeconds(20);
+                var found=await Task.Run(Discover);
+                if(!IsVisible||!autoConnect)return;
+                if(presentPath==null&&found.present!=null){presentPath=found.present;lastPresentLength=-1;presentSource.Text="PresentMon: "+Path.GetFileName(presentPath);}
+                if(tempPath==null&&found.temp!=null){tempPath=found.temp;lastTempLength=-1;tempSource.Text="Temperature log: "+Path.GetFileName(tempPath);}
+            }
             var p=presentPath;var t=tempPath;string game=gameName.Text.Trim();
             if (p != null)
             {
@@ -124,6 +166,7 @@ internal sealed class CaptureTelemetryPanel : StackPanel
                     if (p==presentPath && IsVisible && !safeMode())
                     {
                         if (!Fresh(capture,ref lastPresentLength,ref presentChangedAt)) {fps.Text="Capture paused or stale";ClearGraph();}
+                        else if (autoGame && game.Length==0 && TryChooseGame(capture) is string detected) { gameName.Text=detected; }
                         else if (game.Length==0) {fps.Text="Enter the exact game process name.";ClearGraph();}
                         else if (game==gameName.Text.Trim())
                         {
@@ -154,6 +197,8 @@ internal sealed class CaptureTelemetryPanel : StackPanel
                         try { for(int i=0;i<capture.Columns.Length;i++) if(CaptureTelemetry.IsTemperatureColumn(capture.Columns[i]))
                             tempColumns.Items.Add(new SensorChoice(i,capture.Columns[i])); }
                         finally { loadingColumns=false; }
+                        var preferred=tempColumns.Items.OfType<SensorChoice>().FirstOrDefault(x=>x.Name.Contains("Tctl/Tdie",StringComparison.OrdinalIgnoreCase)) ?? tempColumns.Items.OfType<SensorChoice>().FirstOrDefault(x=>x.Name.Contains("CPU Package",StringComparison.OrdinalIgnoreCase));
+                        if(preferred!=null){tempColumns.SelectedItem=preferred;tempColumn=preferred.Index;chosenColumn=preferred.Name;}
                     }
                     if (!Fresh(capture,ref lastTempLength,ref tempChangedAt)) temperature.Text="Sensor log paused or stale";
                     else if (tempColumn < 0 || tempColumn>=capture.Columns.Length || capture.Columns[tempColumn]!=chosenColumn)
