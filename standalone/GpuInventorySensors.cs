@@ -5,10 +5,10 @@ using System.Linq;
 
 internal static class GpuInventorySensors
 {
-    internal record Reading(double? BusiestEnginePercent,double? DedicatedGb);
+    internal record Reading(double? BusiestEnginePercent,double? DedicatedGb,double? SharedGb);
     internal static Reading Read()
     {
-        double? load=null, memory=null;
+        double? load=null, memory=null, shared=null;
         try
         {
             var engines=new Dictionary<string,double>(StringComparer.OrdinalIgnoreCase);
@@ -33,24 +33,24 @@ internal static class GpuInventorySensors
         catch{}
         try
         {
-            using var query=new ManagementObjectSearcher("SELECT Name,DedicatedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory");
+            using var query=new ManagementObjectSearcher("SELECT Name,DedicatedUsage,SharedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory");
             query.Options.Timeout=TimeSpan.FromSeconds(3);
             using var results=query.Get();
-            double bytes=0;bool found=false;
+            double bytes=0,sharedBytes=0;bool found=false,sharedFound=false;
             foreach(ManagementObject row in results)
             {
                 using(row)
                 {
                     string name=Convert.ToString(row["Name"])??"";
-                    if(!name.StartsWith("luid_",StringComparison.OrdinalIgnoreCase)||row["DedicatedUsage"]==null)continue;
-                    double value=Convert.ToDouble(row["DedicatedUsage"]);
-                    if(!double.IsFinite(value)||value<0)continue;
-                    bytes+=value;found=true;
+                    if(!name.StartsWith("luid_",StringComparison.OrdinalIgnoreCase))continue;
+                    if(row["DedicatedUsage"]!=null){double value=Convert.ToDouble(row["DedicatedUsage"]);if(double.IsFinite(value)&&value>=0){bytes+=value;found=true;}}
+                    if(row["SharedUsage"]!=null){double value=Convert.ToDouble(row["SharedUsage"]);if(double.IsFinite(value)&&value>=0){sharedBytes+=value;sharedFound=true;}}
                 }
             }
             if(found)memory=bytes/1073741824.0;
+            if(sharedFound)shared=sharedBytes/1073741824.0;
         }
         catch{}
-        return new(load,memory);
+        return new(load,memory,shared);
     }
 }
