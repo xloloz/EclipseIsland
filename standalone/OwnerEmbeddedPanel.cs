@@ -15,9 +15,16 @@ internal sealed class OwnerEmbeddedPanel : Grid
     private readonly Grid webHost = new();
     private readonly TextBlock status;
     private readonly Button retry;
+    private readonly Button signOut;
     private WebView2? view;
     private long generation;
     private bool active, loading;
+    private bool signingOut, blockedNavigation;
+    private ulong currentNavigation;
+
+    // Keep the same Windows-user-local profile used by 8.41, including its
+    // unexpired Cloudflare cookies. Do not import system-browser cookies.
+    internal static string ProfileFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","OwnerWebView");
 
     private static readonly Brush Surface = new SolidColorBrush(Color.FromRgb(32,35,46));
     private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(111,92,201));
@@ -32,20 +39,35 @@ internal sealed class OwnerEmbeddedPanel : Grid
         var bar = new DockPanel{LastChildFill=true};
         var buttons = new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
         retry=MakeButton("Reload",false);
+        signOut=MakeButton("Sign out",false);
+        signOut.IsEnabled=false;
         var fallback=MakeButton("Open in browser",false);
-        retry.Click+=(_,_)=>{if(allowed()){Stop();Activate();}};
+        retry.Click+=(_,_)=>{
+            if(!allowed())return;
+            if(view?.CoreWebView2 is CoreWebView2 core){signingOut=false;core.Navigate(OwnerNavigation.CenterUrl);}
+            else{Stop();Activate();}
+        };
+        signOut.Click+=(_,_)=>{
+            if(!allowed()||!active||view?.CoreWebView2 is not CoreWebView2 core)return;
+            // Access logout may also revoke other apps' sessions in this team.
+            if(MessageBox.Show("Sign out of Cloudflare Access? This can also sign you out of other apps in the same Cloudflare team.","Owner Center",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+            if(!allowed()||!active||view?.CoreWebView2!=core)return;
+            signingOut=true;
+            core.Navigate(OwnerNavigation.CenterUrl.TrimEnd('/')+"/cdn-cgi/access/logout");
+        };
         fallback.Click+=(_,_)=>{
             if(!allowed())return;
             try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(OwnerNavigation.CenterUrl){UseShellExecute=true});}
             catch{status.Text="Could not open the system browser.";}
         };
         buttons.Children.Add(retry);
+        buttons.Children.Add(signOut);
         buttons.Children.Add(fallback);
         DockPanel.SetDock(buttons,Dock.Right);
         bar.Children.Add(buttons);
         bar.Children.Add(new TextBlock{Text="Owner Center",FontSize=22,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center});
         header.Children.Add(bar);
-        status=new TextBlock{Text="Owner license verified online",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,6,0,0)};
+        status=new TextBlock{Text="Opening with your saved Cloudflare session when available.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,6,0,0)};
         header.Children.Add(status);
         Children.Add(header);
         webHost.Background=Surface;
@@ -67,12 +89,37 @@ internal sealed class OwnerEmbeddedPanel : Grid
     }
 
     internal bool HasBrowser=>view!=null;
+
+    // Hiding another settings section does not reset an in-progress login or
+    // destroy the live browser. Closing the Control Center/revoking entitlement
+    // still calls Stop, and the next open uses the same persistent profile.
+    internal void HideForTab()
+    {
+        Visibility=Visibility.Collapsed;
+        if(!allowed())Stop();
+    }
+
     internal void Activate()
     {
         if(!allowed()){Stop();status.Text="Owner verification required.";return;}
+        Visibility=Visibility.Visible;
         if(active&&(loading||view!=null))return;
         active=true;
         _=LoadAsync();
+    }
+
+    internal static string NavigationStatus(string? url,bool success,int httpStatus,bool blocked,bool logout)
+    {
+        if(blocked)return "This sign-in or link needs your external browser. Use Open in browser if necessary.";
+        if(!success||httpStatus>=400)return httpStatus is 401 or 403
+            ?"Cloudflare requires sign-in or denied access. Reload to retry."
+            :"Dashboard could not load. Reload or use Open in browser.";
+        if(logout)return "Cloudflare sign-out page opened. Reload when you want to sign in again.";
+        if(Uri.TryCreate(url,UriKind.Absolute,out var u)&&TrustedNavigation(url)&&
+           u.IdnHost.Equals(new Uri(OwnerNavigation.CenterUrl).IdnHost,StringComparison.OrdinalIgnoreCase)&&
+           !u.AbsolutePath.StartsWith("/cdn-cgi/access/",StringComparison.OrdinalIgnoreCase))
+            return "Dashboard loaded · Cloudflare Access protects every request.";
+        return "Cloudflare sign-in · complete it here to reuse your session.";
     }
 
     private async Task LoadAsync()
@@ -81,14 +128,14 @@ internal sealed class OwnerEmbeddedPanel : Grid
         loading=true;
         var ticket=++generation;
         WebView2? candidate=null;
-        status.Text="Opening your protected dashboard…";
+        status.Text="Opening Owner Center with your existing session…";
         retry.IsEnabled=false;
         try
         {
-            var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","OwnerWebView");
-            // App-private WebView2 profile; the runtime manages its own session
-            // cookies. Eclipse never reads credentials, cookies or page content.
-            var env=await CoreWebView2Environment.CreateAsync(userDataFolder:folder);
+            // The default persistent (not InPrivate) profile is kept across
+            // menu closes, app restarts, and signed updates. WebView2 manages
+            // its own cookies; Cloudflare alone controls token expiry/renewal.
+            var env=await CoreWebView2Environment.CreateAsync(userDataFolder:ProfileFolder);
             if(!Current(ticket))return;
             candidate=new WebView2{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
             view=candidate;
@@ -96,6 +143,9 @@ internal sealed class OwnerEmbeddedPanel : Grid
             await candidate.EnsureCoreWebView2Async(env);
             if(!Current(ticket)||!ReferenceEquals(view,candidate))return;
             var core=candidate.CoreWebView2;
+            if(core.Profile.IsInPrivateModeEnabled)throw new InvalidOperationException("Owner profile must be persistent.");
+            core.Profile.IsPasswordAutosaveEnabled=false;
+            core.Profile.IsGeneralAutofillEnabled=false;
             core.Settings.AreHostObjectsAllowed=false;
             core.Settings.IsWebMessageEnabled=false;
             core.Settings.AreDevToolsEnabled=false;
@@ -103,16 +153,22 @@ internal sealed class OwnerEmbeddedPanel : Grid
             core.Settings.AreDefaultContextMenusEnabled=true;
             core.Settings.IsStatusBarEnabled=false;
             core.NavigationStarting+=(_,e)=>{
-                if(!Current(ticket)||!TrustedNavigation(e.Uri)){
+                if(!Current(ticket)){e.Cancel=true;return;}
+                currentNavigation=e.NavigationId;
+                blockedNavigation=!TrustedNavigation(e.Uri);
+                if(blockedNavigation){
                     e.Cancel=true;
-                    if(Current(ticket))status.Text="This sign-in or link needs your external browser. Use Open in browser if necessary.";
+                    status.Text=NavigationStatus(e.Uri,false,0,true,false);
+                    return;
                 }
-                else status.Text="Loading protected Owner Center…";
+                status.Text=signingOut?"Opening Cloudflare sign-out…":"Loading protected Owner Center…";
             };
             core.NavigationCompleted+=(_,e)=>{
-                if(Current(ticket))status.Text=e.IsSuccess
-                    ?"Protected by Cloudflare Access · sign in if requested"
-                    :"Dashboard could not load. Reload or use Open in browser.";
+                if(!Current(ticket)||e.NavigationId!=currentNavigation)return;
+                status.Text=NavigationStatus(core.Source,e.IsSuccess,e.HttpStatusCode,blockedNavigation,signingOut);
+                // Show logout result without falsely claiming revocation; a
+                // subsequent Reload navigates to the dashboard normally.
+                signingOut=false;
             };
             core.NewWindowRequested+=(_,e)=>{
                 e.Handled=true;
@@ -129,6 +185,7 @@ internal sealed class OwnerEmbeddedPanel : Grid
                     status.Text="Owner dashboard stopped. Click Reload to retry.";
                 }));
             };
+            signOut.IsEnabled=true;
             core.Navigate(OwnerNavigation.CenterUrl);
         }
         catch(WebView2RuntimeNotFoundException)
@@ -143,7 +200,7 @@ internal sealed class OwnerEmbeddedPanel : Grid
         }
         finally
         {
-            if(ticket==generation){loading=false;retry.IsEnabled=true;}
+            if(ticket==generation){loading=false;retry.IsEnabled=true;signOut.IsEnabled=view?.CoreWebView2!=null;}
             else ReleaseCandidate(candidate);
         }
     }
@@ -163,8 +220,13 @@ internal sealed class OwnerEmbeddedPanel : Grid
         active=false;
         generation++;
         loading=false;
+        signingOut=false;
+        blockedNavigation=false;
+        currentNavigation=0;
+        if(!allowed())Visibility=Visibility.Collapsed;
         ReleaseCandidate(view);
         retry.IsEnabled=true;
+        signOut.IsEnabled=false;
     }
 
     internal static string SelfTest()
@@ -179,9 +241,17 @@ internal sealed class OwnerEmbeddedPanel : Grid
            TrustedNavigation("file:///C:/Windows/test")||
            TrustedNavigation("javascript:alert(1)"))
             throw new InvalidOperationException("Embedded owner origin policy regression");
+        if(!NavigationStatus(OwnerNavigation.CenterUrl,true,200,false,false).StartsWith("Dashboard loaded")||
+           !NavigationStatus("https://purple-bar-ea2d.cloudflareaccess.com/cdn-cgi/access/login",true,200,false,false).StartsWith("Cloudflare sign-in")||
+           !NavigationStatus(OwnerNavigation.CenterUrl,false,403,false,false).Contains("denied")||
+           !NavigationStatus(OwnerNavigation.CenterUrl,true,200,true,false).Contains("external browser")||
+           !NavigationStatus(OwnerNavigation.CenterUrl,true,200,false,true).Contains("sign-out page")||
+           !ProfileFolder.EndsWith(Path.Combine("EclipseIsland","OwnerWebView"),StringComparison.Ordinal))
+            throw new InvalidOperationException("Owner session status/profile regression");
         var panel=new OwnerEmbeddedPanel(()=>false);
         panel.Activate();
-        if(panel.HasBrowser)throw new InvalidOperationException("Unauthorized WebView creation");
+        if(panel.HasBrowser||panel.Visibility!=Visibility.Collapsed)throw new InvalidOperationException("Unauthorized WebView creation");
+        panel.HideForTab();
         panel.Stop();
 
         // Probe the official runtime loader in the isolated single-file EXE.
@@ -189,6 +259,6 @@ internal sealed class OwnerEmbeddedPanel : Grid
         string runtime;
         try{runtime=CoreWebView2Environment.GetAvailableBrowserVersionString();}
         catch(WebView2RuntimeNotFoundException){runtime="Not installed (external browser fallback)";}
-        return "PASS: owner view lazy creation, non-owner denial, strict HTTPS origins and WebView2 loader. Runtime: "+runtime;
+        return "PASS: owner view lazy creation, non-owner denial, strict HTTPS origins, persistent profile path, sign-in/denial/logout status and WebView2 loader. Runtime: "+runtime;
     }
 }

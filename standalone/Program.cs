@@ -1168,7 +1168,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   }
   var navButtons=new System.Collections.Generic.List<Button>();
   var sectionTitle=new TextBlock{Foreground=Brushes.White,FontSize=22,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,12)};
-  Action? detailScrollReset=null,updateOwnerEmbedded=null;
+  Action? detailScrollReset=null,updateOwnerEmbedded=null,openOwnerCenterImmediately=null;
   void ShowSection(int index){if(index==ownerIndex&&!OwnerAccessCurrent())index=0;activeSettingsIndex=index;pageHost.Content=null;foreach(var entry in pages)entry.panel.Visibility=Visibility.Visible;pageHost.Content=pages[index].panel;PolishSettings(pages[index].panel);detailScrollReset?.Invoke();sectionTitle.Text=pages[index].name;window.Dispatcher.BeginInvoke(new Action(()=>ApplyDarkScroll(settingsBody)),System.Windows.Threading.DispatcherPriority.Loaded);for(int j=0;j<navButtons.Count;j++){navButtons[j].Foreground=j==index?new SolidColorBrush(Color.FromRgb(175,160,255)):Brushes.White;navButtons[j].FontWeight=j==index?FontWeights.SemiBold:FontWeights.Normal;navButtons[j].Background=j==index?new SolidColorBrush(Color.FromRgb(45,39,68)):Brushes.Transparent;navButtons[j].BorderBrush=j==index?settingsAccent:Brushes.Transparent;}if(pages[index].name=="Permissions")_ = CheckAccess();updateOwnerEmbedded?.Invoke();}
   var navTemplate=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
 <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type Button}">
@@ -1185,7 +1185,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    item.Children.Add(new TextBlock{Text=navGlyphs[i],FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=15,Width=25,VerticalAlignment=VerticalAlignment.Center});
    item.Children.Add(new TextBlock{Text=pages[i].name,FontSize=13,VerticalAlignment=VerticalAlignment.Center});
    var b=new Button{Content=item,Height=36,Margin=new Thickness(0,1,0,1),Template=navTemplate,Background=Brushes.Transparent,BorderBrush=Brushes.Transparent,BorderThickness=new Thickness(3,0,0,0),Foreground=Brushes.White,HorizontalAlignment=HorizontalAlignment.Stretch,Cursor=System.Windows.Input.Cursors.Hand};
-   System.Windows.Automation.AutomationProperties.SetName(b,pages[i].name);b.Click+=(_,_)=>ShowSection(index);navButtons.Add(b);categories.Children.Add(b);
+   System.Windows.Automation.AutomationProperties.SetName(b,pages[i].name);b.Click+=(_,_)=>{ShowSection(index);if(index==ownerIndex&&OwnerAccessCurrent())openOwnerCenterImmediately?.Invoke();};navButtons.Add(b);categories.Children.Add(b);
   }
   refreshOwnerVisibility=()=>{OwnerNavigation.Apply(navButtons[ownerIndex],OwnerAccessCurrent(),activeSettingsIndex==ownerIndex,()=>ShowSection(0));updateOwnerEmbedded?.Invoke();};
   refreshOwnerVisibility();
@@ -1205,9 +1205,14 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   Window? controlCenter=null; Action? collapseForCenter=null;
   OwnerEmbeddedPanel? ownerEmbedded=null;
   void UpdateOwnerEmbedded(){
-   bool show=controlCenter!=null&&activeSettingsIndex==ownerIndex&&OwnerAccessCurrent();
-   if(!show){
+   bool permitted=OwnerAccessCurrent();
+   if(controlCenter==null||!permitted){
     if(ownerEmbedded!=null){ownerEmbedded.Stop();settingsBody.Children.Remove(ownerEmbedded);ownerEmbedded=null;}
+    detailScroll.Visibility=Visibility.Visible;
+    return;
+   }
+   if(activeSettingsIndex!=ownerIndex){
+    ownerEmbedded?.HideForTab();
     detailScroll.Visibility=Visibility.Visible;
     return;
    }
@@ -1241,6 +1246,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    };
    center.Show();UpdateOwnerEmbedded();
   }
+  openOwnerCenterImmediately=()=>{if(controlCenter==null)OpenControlCenter();};
   centerButton.Click+=(_,_)=>OpenControlCenter();
   if(!prefs.ContainsKey("autoWeather"))prefs["autoWeather"]=false;
   var weatherAuto=new CheckBox{Content="Refresh weather automatically",Foreground=Brushes.White,IsChecked=Enabled("autoWeather")};locationPage.Children.Add(weatherAuto);
@@ -1753,7 +1759,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
 
   var ownerStatus=new TextBlock{Text="Owner license verified online",Foreground=Brushes.LightGreen,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};
   ownerOpenButton.Click+=(_,_)=>{if(!OwnerAccessCurrent()){refreshOwnerVisibility?.Invoke();return;}ShowSection(ownerIndex);OpenControlCenter();};
-  ownerPage.Children.Add(GroupCard("Owner Center","Create, renew, revoke and manage tester licenses directly in Eclipse's full Control Center.",ownerStatus,ownerOpenButton,CopyText("Cloudflare Access protects the dashboard. Sign in if requested.")));
+  ownerPage.Children.Add(GroupCard("Owner Center","Create, renew, revoke and manage tester licenses directly in Eclipse's full Control Center.",ownerStatus,ownerOpenButton,CopyText("Cloudflare Access remembers your session when valid. Sign in here only when required.")));
   ShowSection(0);
   if (Array.Exists(args,a=>a=="--smoke-test")) {
    window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); SelectTab(2); ShowSection(2); cpuCard.Add(50,"50%"); ramCard.Add(75,"75%"); var finish=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};finish.Tick+=(_,_)=>{finish.Stop();

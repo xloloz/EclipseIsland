@@ -190,13 +190,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.41 embedded owner center'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.42 persistent owner session'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.41'
+      BETA_VERSION: '6.1.8.42'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -232,5 +232,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "The verified Owner tab now displays the existing Cloudflare Access-protected license dashboard directly in the full Control Center using a lazy, app-private Microsoft Edge WebView2 view. The view is disposed when closed or deselected, and regular or unverified users cannot open it. Sign-in remains protected; external-browser fallback is available if the runtime or sign-in provider does not support embedding. Existing Cloudflare bindings, signed updates, monitoring, Spotify and consented diagnostics are unchanged. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "The verified Owner tab opens the embedded license dashboard immediately from Settings. The live WebView stays intact while switching Control Center tabs and reuses the same persistent Windows-user-local WebView2 profile on reopen and restart. Cloudflare Access renews valid sessions under its existing policy; initial login and policy-required reauthentication remain mandatory. Reload, sign-out and browser fallback are available. Owner entitlement, signed updates and other modules remain unchanged. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
