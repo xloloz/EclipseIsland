@@ -223,9 +223,9 @@ internal static class Program {
   var song=new TextBlock{Text="Spotify",FontSize=18,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextTrimming=TextTrimming.CharacterEllipsis,Width=210};
   var artist=new TextBlock{Foreground=Brushes.Silver,FontSize=14,Width=210,TextTrimming=TextTrimming.CharacterEllipsis};
   var info=new StackPanel{Margin=new Thickness(12,0,0,0),VerticalAlignment=VerticalAlignment.Center};info.Children.Add(song);info.Children.Add(artist);
-  var mediaSourceLabel=new TextBlock{Text="Waiting for Spotify",Foreground=Brushes.Silver,FontSize=11,Width=210,TextTrimming=TextTrimming.CharacterEllipsis};info.Children.Add(mediaSourceLabel);
   var trackRow=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(4,4,4,4)};trackRow.Children.Add(new Border{CornerRadius=new CornerRadius(12),ClipToBounds=true,Child=art});trackRow.Children.Add(info);
-  var accent=new SolidColorBrush(Color.FromRgb(30,215,96));
+  var idleMusicAccent=Color.FromRgb(158,155,172);
+  var accent=new SolidColorBrush(idleMusicAccent);
   Color BrightAccent(byte r,byte g,byte b){double max=Math.Max(r,Math.Max(g,b));if(max<1)return Color.FromRgb(180,180,190);double scale=235/max;return Color.FromRgb((byte)Math.Clamp(r*scale,85,255),(byte)Math.Clamp(g*scale,85,255),(byte)Math.Clamp(b*scale,85,255));}
   UIElement MediaIcon(byte key,bool playing=false){
    string shape=key==0xB1?"M 3,3 L 5,3 5,17 3,17 Z M 17,3 L 6,10 17,17 Z":key==0xB0?"M 15,3 L 17,3 17,17 15,17 Z M 3,3 L 14,10 3,17 Z":playing?"M 5,3 L 8,3 8,17 5,17 Z M 12,3 L 15,3 15,17 12,17 Z":"M 5,3 L 17,10 5,17 Z";
@@ -279,11 +279,11 @@ internal static class Program {
   GlobalSystemMediaTransportControlsSessionManager? mediaManager=null;
   string nativeTitle="",nativeArtist="";
   System.Windows.Media.Imaging.BitmapSource? nativeArt=null,bridgeArt=null;
-  string nativeKey="";
+  string nativeKey="";DateTime nativeMetadataAt=DateTime.MinValue,nextNativeArtTry=DateTime.MinValue;bool singleNativeDesktop=false;
   Button? playButton=null,previousButton=null,nextButton=null;
   void ApplyMediaArt(System.Windows.Media.Imaging.BitmapSource? image){
    if(art.Source==image)return;art.Source=compactArt.Source=image;
-   if(image==null){accent.Color=Color.FromRgb(30,215,96);return;}
+   if(image==null){accent.Color=idleMusicAccent;return;}
    void Tint(){if(art.Source!=image)return;try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(image,new ScaleTransform(1.0/image.PixelWidth,1.0/image.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}
    if(image is System.Windows.Media.Imaging.BitmapImage bitmap&&bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();
   }
@@ -301,24 +301,24 @@ internal static class Program {
    bool bridgeReady=bridge.TryReadPlayback(out var track);
    bool useBridge=SpotifyMediaSelection.PreferBridge(bridgeReady,track.Playing,nativeKind,nativePlaying);
    bool available=useBridge||nativeSession!=null;
-   string title=useBridge?track.Title:nativeTitle,by=useBridge?track.Artist:nativeArtist;
+   var display=useBridge?SpotifyMediaSelection.ResolveDisplay(track.Title,track.Artist,track.Duration,track.Playing,nativeKind,nativeTitle,nativeArtist,nativeDuration,nativePlaying,(DateTime.UtcNow-nativeMetadataAt).TotalSeconds<7,singleNativeDesktop):new SpotifyMediaSelection.DisplayMetadata(nativeTitle,nativeArtist,true);
+   string title=display.Title,by=display.Artist;
    bool playing=useBridge?track.Playing:nativePlaying;
    string key=useBridge?"bridge|"+title+"|"+by:nativeKey;
    PlaybackIdentity(useBridge,key);
    string shown=string.IsNullOrWhiteSpace(title)?"Spotify":title;
    if(song.Text!=shown)compactTitle.Text=song.Text=shown;if(artist.Text!=by)artist.Text=by;
-   mediaSourceLabel.Text=useBridge?"Spotify · desktop bridge":nativeKind==SpotifyMediaSelection.Kind.Desktop?"Spotify · desktop":nativeKind==SpotifyMediaSelection.Kind.NamedSpotify?"Spotify · identified session":"Waiting for Spotify";
+   song.ToolTip=string.IsNullOrWhiteSpace(by)?shown:shown+" · "+by;
    if(playButton!=null){playButton.IsEnabled=available&&(useBridge||nativeCanToggle);if(displayedPlaying!=playing){displayedPlaying=playing;playButton.Content=MediaIcon(0xB3,playing);}}
    if(previousButton!=null)previousButton.IsEnabled=available&&(useBridge||nativeCanPrevious);
    if(nextButton!=null)nextButton.IsEnabled=available&&(useBridge||nativeCanNext);
    if(useBridge){
     string currentArtKey=title+"|"+by;
     if(currentArtKey!=bridgeArtKey||track.Art!=artUrl){bridgeArtKey=currentArtKey;artUrl=track.Art;bridgeArt=null;
-     if(Uri.TryCreate(track.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){
+     if(Uri.TryCreate(track.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&(uri.Host=="i.scdn.co"||uri.Host=="image-cdn-ak.spotifycdn.com"||uri.Host=="image-cdn-fa.spotifycdn.com")){
       try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();bridgeArt=bitmap;}catch{}}
     }
-    bool matches=SpotifyMediaSelection.SameTrack(title,by,nativeTitle,nativeArtist);
-    ApplyMediaArt(matches&&nativeArt!=null?nativeArt:bridgeArt);
+    ApplyMediaArt(display.PreferNativeArtwork&&nativeArt!=null?nativeArt:bridgeArt);
     RenderTimeline(track.Position,track.Duration,track.Duration>0);
    }else{
     ApplyMediaArt(nativeArt);
@@ -335,7 +335,7 @@ internal static class Program {
   }
   void MediaChanged(object sender,object args)=>RequestMediaRefresh();
   void DetachNative(){if(nativeSession!=null){try{nativeSession.MediaPropertiesChanged-=MediaChanged;nativeSession.PlaybackInfoChanged-=MediaChanged;}catch{}}nativeSession=null;}
-  void ClearNative(){DetachNative();nativeKind=SpotifyMediaSelection.Kind.None;nativeSource=nativeKey=nativeTitle=nativeArtist="";nativeArt=null;nativeCanSeek=nativePlaying=nativeCanToggle=nativeCanNext=nativeCanPrevious=false;nativePosition=nativeDuration=0;}
+  void ClearNative(){DetachNative();nativeKind=SpotifyMediaSelection.Kind.None;nativeSource=nativeKey=nativeTitle=nativeArtist="";nativeArt=null;nativeMetadataAt=nextNativeArtTry=DateTime.MinValue;singleNativeDesktop=false;nativeCanSeek=nativePlaying=nativeCanToggle=nativeCanNext=nativeCanPrevious=false;nativePosition=nativeDuration=0;}
   void DetachManager(){if(mediaManager!=null){try{mediaManager.SessionsChanged-=MediaChanged;mediaManager.CurrentSessionChanged-=MediaChanged;}catch{}}mediaManager=null;}
   async void RefreshMetadata(){
    if(metadataBusy||!window.IsVisible||Environment.TickCount64-lastMetadataStart<Math.Min(500,metadataTimer.Interval.TotalMilliseconds/2)||!moduleRecovery.Begin(RecoveryModule.Media,autoModuleRecovery))return;
@@ -353,7 +353,7 @@ internal static class Program {
     bool same=IsMatch(session,nativeSession);
     if(!same){ClearNative();RenderPlayback();}
     if(nativeSession==null||!nativeSession.Equals(session)){DetachNative();nativeSession=session;nativeSession.MediaPropertiesChanged+=MediaChanged;nativeSession.PlaybackInfoChanged+=MediaChanged;}
-    nativeSource=session.SourceAppUserModelId;nativeKind=SpotifyMediaSelection.Identify(nativeSource);
+    nativeSource=session.SourceAppUserModelId;nativeKind=SpotifyMediaSelection.Identify(nativeSource);singleNativeDesktop=usable.Count(x=>SpotifyMediaSelection.Identify(x.SourceAppUserModelId)==SpotifyMediaSelection.Kind.Desktop)==1;
     var times=session.GetTimelineProperties();
     nativePlaying=playbackInfo.PlaybackStatus==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
     nativeCanSeek=playbackInfo.Controls.IsPlaybackPositionEnabled;nativeCanToggle=playbackInfo.Controls.IsPlayPauseToggleEnabled;nativeCanNext=playbackInfo.Controls.IsNextEnabled;nativeCanPrevious=playbackInfo.Controls.IsPreviousEnabled;
@@ -361,9 +361,10 @@ internal static class Program {
     nativePosition=Math.Clamp(times.Position.TotalMilliseconds,0,nativeDuration);
     if(nativePlaying&&times.LastUpdatedTime!=DateTimeOffset.MinValue)nativePosition=Math.Clamp(nativePosition+Math.Clamp((DateTimeOffset.UtcNow-times.LastUpdatedTime).TotalMilliseconds,0,5000),0,nativeDuration);
     nativePositionAt=DateTime.UtcNow;
-    var props=await session.TryGetMediaPropertiesAsync();nativeTitle=props.Title??"";nativeArtist=props.Artist??"";
+    var props=await session.TryGetMediaPropertiesAsync();nativeTitle=props.Title??"";nativeArtist=props.Artist??"";nativeMetadataAt=DateTime.UtcNow;
     var key=nativeSource+"|"+nativeTitle+"|"+nativeArtist+"|"+props.AlbumTitle;
-    if(key!=nativeKey){nativeKey=key;nativeArt=null;RenderPlayback();if(props.Thumbnail!=null){try{using var stream=await props.Thumbnail.OpenReadAsync();using var input=System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(stream);var bmp=new System.Windows.Media.Imaging.BitmapImage();bmp.BeginInit();bmp.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;bmp.DecodePixelWidth=96;bmp.StreamSource=input;bmp.EndInit();bmp.Freeze();nativeArt=bmp;}catch{}}}
+    if(key!=nativeKey){nativeKey=key;nativeArt=null;nextNativeArtTry=DateTime.MinValue;}
+    if(nativeArt==null&&DateTime.UtcNow>=nextNativeArtTry){nextNativeArtTry=DateTime.UtcNow.AddSeconds(10);if(props.Thumbnail!=null){try{using var stream=await props.Thumbnail.OpenReadAsync();using var input=System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(stream);var bmp=new System.Windows.Media.Imaging.BitmapImage();bmp.BeginInit();bmp.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;bmp.DecodePixelWidth=96;bmp.StreamSource=input;bmp.EndInit();bmp.Freeze();nativeArt=bmp;}catch{}}}
     RenderPlayback();moduleRecovery.Success(RecoveryModule.Media,"Spotify session read");
    }catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Media,ex);ClearNative();if(autoModuleRecovery)DetachManager();RenderPlayback();}
    finally{metadataBusy=false;moduleRecovery.End(RecoveryModule.Media);}
@@ -1218,7 +1219,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel);var dragHeader=new Grid{Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Stretch,Visibility=Visibility.Collapsed};dragHeader.Children.Add(tabs);content.Children.Add(dragHeader); var musicHeader=new Grid{Margin=new Thickness(10,0,10,0)};musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});musicHeader.Children.Add(trackRow);Grid.SetColumn(mediaPanel,1);musicHeader.Children.Add(mediaPanel);content.Children.Add(musicHeader);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
   mediaPanel.Visibility=Visibility.Collapsed;content.Children.Add(widgetsPage);content.Children.Add(settingsPage);content.Children.Add(gamingPage);
   var bubble=new Border { Width=240, Height=40, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
-  var glass=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.8,1)};glass.GradientStops.Add(new GradientStop(Color.FromRgb(30,40,34),0));glass.GradientStops.Add(new GradientStop(Color.FromRgb(7,7,10),.55));glass.GradientStops.Add(new GradientStop(Color.FromRgb(14,20,17),1));bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[0].Color=Color.FromRgb((byte)(a.R*.38),(byte)(a.G*.38),(byte)(a.B*.38));glass.GradientStops[2].Color=Color.FromRgb((byte)(a.R*.17),(byte)(a.G*.17),(byte)(a.B*.17));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
+  var glass=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.8,1)};glass.GradientStops.Add(new GradientStop(Color.FromRgb(36,35,42),0));glass.GradientStops.Add(new GradientStop(Color.FromRgb(7,7,10),.55));glass.GradientStops.Add(new GradientStop(Color.FromRgb(18,17,22),1));bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[0].Color=Color.FromRgb((byte)(a.R*.38),(byte)(a.G*.38),(byte)(a.B*.38));glass.GradientStops[2].Color=Color.FromRgb((byte)(a.R*.17),(byte)(a.G*.17),(byte)(a.B*.17));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   var positionPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"position.json");
   void SavePosition(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(positionPath)!);System.IO.File.WriteAllText(positionPath,System.Text.Json.JsonSerializer.Serialize(new[]{window.Left+(window.Width-740)/2,window.Top}));}catch{}}

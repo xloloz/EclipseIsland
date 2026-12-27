@@ -14,6 +14,9 @@ internal static class SpotifyMediaSelection
         string id = source.Trim();
         string leaf = id.Replace('/', '\\').Split('\\').Last();
         if (id.Equals("Spotify", StringComparison.OrdinalIgnoreCase) ||
+            id.Equals("Spotify.Spotify", StringComparison.OrdinalIgnoreCase) ||
+            id.Equals("Spotify Desktop", StringComparison.OrdinalIgnoreCase) ||
+            id.Equals("com.squirrel.Spotify.Spotify", StringComparison.OrdinalIgnoreCase) ||
             leaf.Equals("Spotify.exe", StringComparison.OrdinalIgnoreCase) ||
             id.StartsWith("SpotifyAB.SpotifyMusic_", StringComparison.OrdinalIgnoreCase) ||
             id.StartsWith("SpotifyAB.SpotifyMusic!", StringComparison.OrdinalIgnoreCase) ||
@@ -49,6 +52,36 @@ internal static class SpotifyMediaSelection
         => !string.IsNullOrWhiteSpace(aTitle) && !string.IsNullOrWhiteSpace(aArtist) &&
             string.Equals(aTitle.Trim(), bTitle.Trim(), StringComparison.OrdinalIgnoreCase) &&
             string.Equals(aArtist.Trim(), bArtist.Trim(), StringComparison.OrdinalIgnoreCase);
+    internal sealed record DisplayMetadata(string Title, string Artist, bool PreferNativeArtwork);
+    internal static bool HasTitle(string? title, string? artist) =>
+        !string.IsNullOrWhiteSpace(title) && (!title.Trim().Equals("Spotify", StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrWhiteSpace(artist));
+
+    // The existing bridge can supply accurate transport/volume while reporting
+    // only the generic "Spotify" title. Restore Windows' title/artist/artwork
+    // from the same positively identified desktop session, never a browser.
+    internal static DisplayMetadata ResolveDisplay(string bridgeTitle, string bridgeArtist,
+        double bridgeDuration, bool bridgePlaying, Kind nativeKind, string nativeTitle, string nativeArtist,
+        double nativeDuration, bool nativePlaying, bool nativeFresh, bool singleDesktop)
+    {
+        bool bridgeHasTitle = HasTitle(bridgeTitle, bridgeArtist);
+        bool nativeHasTitle = nativeKind == Kind.Desktop && nativeFresh && HasTitle(nativeTitle, nativeArtist);
+        bool knownDuration = bridgeDuration > 0 && nativeDuration > 0;
+        bool aligned = knownDuration
+            ? Math.Abs(bridgeDuration - nativeDuration) <= Math.Max(3000, bridgeDuration * .015)
+            : bridgePlaying == nativePlaying;
+        bool sameTitle = bridgeHasTitle && nativeHasTitle &&
+            string.Equals(bridgeTitle.Trim(), nativeTitle.Trim(), StringComparison.OrdinalIgnoreCase);
+        bool matchesArtist = string.IsNullOrWhiteSpace(bridgeArtist) || string.IsNullOrWhiteSpace(nativeArtist)
+            || string.Equals(bridgeArtist.Trim(), nativeArtist.Trim(), StringComparison.OrdinalIgnoreCase);
+        bool exactTrack = nativeHasTitle && SameTrack(bridgeTitle, bridgeArtist, nativeTitle, nativeArtist);
+        if (!bridgeHasTitle && nativeHasTitle && singleDesktop && aligned)
+            return new(nativeTitle, nativeArtist, true);
+        if (bridgeHasTitle && sameTitle && matchesArtist && singleDesktop && aligned)
+            return new(bridgeTitle, string.IsNullOrWhiteSpace(bridgeArtist) ? nativeArtist : bridgeArtist, true);
+        return new(bridgeHasTitle ? bridgeTitle : "Spotify", bridgeHasTitle ? bridgeArtist : "", exactTrack);
+    }
+
     internal static string SelfTest()
     {
         void Expect(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
@@ -70,6 +103,18 @@ internal static class SpotifyMediaSelection
             !PreferBridge(false, true, Kind.None, false), "Bridge/native isolation");
         Expect(SameTrack("Title", "Artist", "title", "artist") && !SameTrack("Title", "Artist", "Title", "Other"),
             "Artwork identity");
-        return "Spotify-only identity filtering, active/retained selection, browser exclusion, bridge/native isolation and artwork identity passed.";
+        var restored = ResolveDisplay("Spotify", "", 238000, true, Kind.Desktop, "Actual song", "Actual artist", 238500, true, true, true);
+        Expect(restored.Title == "Actual song" && restored.Artist == "Actual artist" && restored.PreferNativeArtwork, "Placeholder bridge regression");
+        var partial = ResolveDisplay("Actual song", "", 238000, true, Kind.Desktop, "Actual song", "Actual artist", 238000, true, true, true);
+        Expect(partial.Artist == "Actual artist" && partial.PreferNativeArtwork, "Missing artist recovery");
+        foreach (var invalid in new[] {
+            ResolveDisplay("Spotify", "", 238000, true, Kind.NamedSpotify, "Other song", "Other artist", 238000, true, true, true),
+            ResolveDisplay("Spotify", "", 238000, true, Kind.Desktop, "Other song", "Other artist", 100000, true, true, true),
+            ResolveDisplay("Spotify", "", 238000, true, Kind.Desktop, "Other song", "Other artist", 238000, true, false, true),
+            ResolveDisplay("Spotify", "", 238000, true, Kind.Desktop, "Other song", "Other artist", 238000, true, true, false)})
+            Expect(invalid.Title == "Spotify" && !invalid.PreferNativeArtwork, "Unverified/stale native fallback");
+        var conflicting = ResolveDisplay("New song", "Artist", 238000, true, Kind.Desktop, "Old song", "Artist", 238000, true, true, true);
+        Expect(conflicting.Title == "New song" && !conflicting.PreferNativeArtwork, "Stale cover on song change");
+        return "Spotify identity filtering, active selection, browser exclusion, placeholder metadata recovery, missing artist recovery, and unrelated/stale artwork rejection passed.";
     }
 }

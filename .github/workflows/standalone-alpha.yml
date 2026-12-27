@@ -120,6 +120,13 @@ jobs:
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Spotify media test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Spotify media test failed, exit $($p.ExitCode)" }
+      - name: Test bridge metadata regressions
+        shell: pwsh
+        run: |
+          node --check standalone/spicetify/eclipse-volume.js
+          if ($LASTEXITCODE -ne 0) { throw 'Bridge syntax test failed' }
+          node tests/spotify-bridge-metadata.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Bridge metadata regression test failed' }
       - name: Test isolated executable and permanent installation
         shell: pwsh
         run: |
@@ -145,13 +152,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.33 Spotify-only detection and permanent installer'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.34 restore classic Spotify music card'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.33'
+      BETA_VERSION: '6.1.8.34'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -187,5 +194,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Roadmap steps 5 and 6: Spotify-only active session selection, event-driven metadata refresh, source-consistent artwork and playback controls, explicit exclusion of other players and unnamed browser sessions. Existing bridge and authorized Spotify Connect volume remain supported; Windows mixer fallback is off unless explicitly enabled. Verified single-executable first-run permanent installation, safe restart, Start menu shortcut and preservation of existing startup opt-in. Existing installations are never overwritten by the copier; updates use the signed manifest and health rollback. Native libraries bundled. License policy unchanged. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Restored the classic two-line Spotify music card and adaptive album-art glow, removed the extra playback source label. Fixed placeholder bridge reports by recovering title, artist and cover from a fresh, compatible, explicitly identified Spotify desktop session. Missing artwork retries are throttled; a neutral glass palette is used until cover art is available. The optional bridge update also improves title and artwork extraction. Spotify-only transport, direct volume, existing installer, signed updates and license enforcement are preserved. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
