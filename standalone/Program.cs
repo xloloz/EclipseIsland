@@ -650,9 +650,9 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   settingsBody.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
   Grid.SetRow(saveFooter,1);Grid.SetColumnSpan(saveFooter,2);settingsBody.Children.Add(saveFooter);
   settingsPage.Children.Add(settingsBody);ShowSection(0);
-  Window? controlCenter=null;
+  Window? controlCenter=null; Action? collapseForCenter=null;
   var centerButton=new Button{Content="Open Control Center",Width=190,Margin=new Thickness(4)};Round(centerButton);generalSection.Children.Insert(0,centerButton);
-  centerButton.Click+=(_,_)=>{if(controlCenter!=null){controlCenter.Activate();return;}settingsPage.Children.Remove(settingsBody);var center=new Window{Title="Eclipse Control Center",Width=850,Height=600,MinWidth=620,MinHeight=400,Background=new SolidColorBrush(Color.FromRgb(20,20,26)),Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};controlCenter=center;settingsBody.ColumnDefinitions[0].Width=new GridLength(170);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;center.Content=settingsBody;center.Closed+=(_,_)=>{center.Content=null;settingsBody.ColumnDefinitions[0].Width=new GridLength(166);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=260;settingsPage.Children.Add(settingsBody);controlCenter=null;};center.Show();};
+  centerButton.Click+=(_,_)=>{if(controlCenter!=null){controlCenter.Activate();return;}settingsPage.Children.Remove(settingsBody);var center=new Window{Title="Eclipse Control Center",Width=850,Height=600,MinWidth=620,MinHeight=400,Background=new SolidColorBrush(Color.FromRgb(20,20,26)),Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};controlCenter=center;collapseForCenter?.Invoke();settingsBody.ColumnDefinitions[0].Width=new GridLength(170);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;center.Content=settingsBody;center.Closed+=(_,_)=>{center.Content=null;settingsBody.ColumnDefinitions[0].Width=new GridLength(166);foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=260;settingsPage.Children.Add(settingsBody);controlCenter=null;};center.Show();};
   if(!prefs.ContainsKey("autoWeather"))prefs["autoWeather"]=false;
   var weatherAuto=new CheckBox{Content="Refresh weather automatically",Foreground=Brushes.White,IsChecked=Enabled("autoWeather")};locationPage.Children.Add(weatherAuto);
   var weatherTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};weatherTimer.Tick+=async (_,_)=>{if(Enabled("autoWeather")&&!string.IsNullOrWhiteSpace(cityInput.Text))await RefreshWeather();};
@@ -797,7 +797,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
 
   var collapseTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(350) };
   void Expand(bool expanded) {
-   if(expanded&&stabilityStage>=3)return;
+   if(expanded&&(stabilityStage>=3||controlCenter!=null))return;
    if(isExpanded==expanded) return;
    isExpanded=expanded;
    double width=expanded?(selectedTab==2?700:480):240, height=expanded?(selectedTab==2?390:selectedTab==1?350:260):40;
@@ -819,6 +819,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
     button.BeginAnimation(UIElement.OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(expanded?1:0,new Duration(TimeSpan.FromMilliseconds(220))) { BeginTime=TimeSpan.FromMilliseconds(expanded?160:0) });
    }
   }
+  collapseForCenter=()=>Expand(false);
   var stabilityClock=System.Diagnostics.Stopwatch.StartNew();double lastHeartbeat=stabilityClock.Elapsed.TotalMilliseconds;int badHeartbeats=0,healthyHeartbeats=0;
   var stabilityTimer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal){Interval=TimeSpan.FromMilliseconds(250)};
   stabilityTimer.Tick+=(_,_)=>{double now=stabilityClock.Elapsed.TotalMilliseconds;double gap=now-lastHeartbeat;lastHeartbeat=now;if(!Enabled("smartStability")||!window.IsVisible){stabilityStage=0;badHeartbeats=healthyHeartbeats=0;return;}if(gap>450&&gap<10000){badHeartbeats++;healthyHeartbeats=0;}else if(gap<=350){healthyHeartbeats++;if(healthyHeartbeats%4==0)badHeartbeats=Math.Max(0,badHeartbeats-1);}else{healthyHeartbeats=0;}if(badHeartbeats>=3){stabilityStage=Math.Min(3,stabilityStage+1);badHeartbeats=0;healthyHeartbeats=0;if(stabilityStage==3&&!seeking&&!volume.IsMouseCaptureWithin)Expand(false);}if(stabilityStage==3&&isExpanded&&!seeking&&!volume.IsMouseCaptureWithin)Expand(false);if(healthyHeartbeats>=80){stabilityStage=Math.Max(0,stabilityStage-1);healthyHeartbeats=0;}stabilityStatus.Text=stabilityStage switch{1=>"Stability: reduced rendering",2=>"Stability: effects suspended",3=>"Stability: compact safe mode",_=>"Stability: normal"};};
