@@ -1759,7 +1759,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
 
   var ownerStatus=new TextBlock{Text="Owner license verified online",Foreground=Brushes.LightGreen,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};
   ownerOpenButton.Click+=(_,_)=>{if(!OwnerAccessCurrent()){refreshOwnerVisibility?.Invoke();return;}ShowSection(ownerIndex);OpenControlCenter();};
-  ownerPage.Children.Add(GroupCard("Owner Center","Create, renew, revoke and manage tester licenses directly in Eclipse's full Control Center.",ownerStatus,ownerOpenButton,CopyText("Cloudflare Access remembers your session when valid. Sign in here only when required.")));
+  ownerPage.Children.Add(GroupCard("Owner Center","Create, renew, revoke and manage tester licenses directly in Eclipse's full Control Center.",ownerStatus,ownerOpenButton,CopyText("Sign in through your regular browser; your encrypted Cloudflare session is restored here when valid.")));
   ShowSection(0);
   if (Array.Exists(args,a=>a=="--smoke-test")) {
    window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); SelectTab(2); ShowSection(2); cpuCard.Add(50,"50%"); ramCard.Add(75,"75%"); var finish=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};finish.Tick+=(_,_)=>{finish.Stop();
