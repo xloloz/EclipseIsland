@@ -31,7 +31,9 @@ internal static class Program {
     for(int i=0;i<120;i++){if(child.HasExited)break;if(healthy.WaitOne(250)){ok=!child.HasExited;break;}}
     if(!ok){if(!child.HasExited){child.Kill();if(!child.WaitForExit(10000))throw new InvalidOperationException("Updated process did not stop");}throw new InvalidOperationException("Startup health check failed");}
    }
-   catch{System.IO.File.Replace(backup,target,null,true);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false});}
+   catch{System.IO.File.Replace(backup,target,null,true);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false});return;}
+   // Only remove the rollback executable after the replacement signals healthy startup.
+   for(int attempt=0;attempt<5;attempt++){try{System.IO.File.Delete(backup);break;}catch(System.IO.IOException){System.Threading.Thread.Sleep(500);}catch(UnauthorizedAccessException){break;}}
   }catch(Exception ex){System.Windows.MessageBox.Show("Eclipse update could not be installed: "+ex.Message);}
  }
  static bool OfflineLicense=false;
@@ -813,13 +815,14 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   healthTimer.Start();
   var cleanupTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(12)};
   cleanupTimer.Tick+=(_,_)=>{
-   cleanupTimer.Stop();
-   if(checkingUpdate||readyPath!=null)return;
+   if(checkingUpdate||installing||readyPath!=null)return;
    var exe=Environment.ProcessPath;
    if(exe==null)return;
-   foreach(var suffix in new[]{".pending.exe.part",".installing",".pending.exe"}){try{System.IO.File.Delete(exe+suffix);}catch(System.IO.IOException){}catch(UnauthorizedAccessException){}}
+   bool retry=false;
+   foreach(var suffix in new[]{".pending.exe.part",".installing",".pending.exe"}){try{System.IO.File.Delete(exe+suffix);}catch(System.IO.IOException){retry=true;}catch(UnauthorizedAccessException){retry=true;}}
+   if(!retry)cleanupTimer.Stop();else cleanupTimer.Interval=TimeSpan.FromSeconds(30);
   };
-  if(!Array.Exists(args,a=>a=="--smoke-test"))cleanupTimer.Start();
+  if(!Array.Exists(args,a=>a=="--smoke-test"))cleanupTimer.Start();window.Closed+=(_,_)=>cleanupTimer.Stop();
   app.Run(); tray.Visible=false;
  }
 }
