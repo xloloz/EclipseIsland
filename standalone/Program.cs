@@ -166,7 +166,7 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length>0&&args[0]=="--cpu-sensor-helper"){Environment.ExitCode=args.Length==3?SensorAccessSession.Worker(args[1],args[2]):2;return;}
-  if(args.Length==2&&args[0]=="--spotify-audio-test"){try{System.IO.File.WriteAllText(args[1],SpotifyAudioEngine.SelfTest()+"\n"+SpotifyBridge.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+  if(args.Length==2&&args[0]=="--spotify-audio-test"){try{System.IO.File.WriteAllText(args[1],SpotifyAudioEngine.SelfTest()+"\n"+SpotifyBridge.SelfTest()+"\n"+SpotifyConnectVolume.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--readiness-test"){try{System.IO.File.WriteAllText(args[1],StartupReadiness.SelfTest()+"\n"+PermanentUpdateTarget.SelfTest()+"\n"+SensorAccessSession.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   if(args.Length==2&&args[0]=="--temperature-test"){try{System.IO.File.WriteAllText(args[1],TemperatureSensorEngine.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -328,7 +328,10 @@ internal static class Program {
   StyleSlider(volume);
   var volumeText=new TextBlock { Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Text="Volume" };
   var volumeRow=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center };volumeRow.Children.Add(volume);volumeRow.Children.Add(volumeText);
+  using var spotifyConnect=new SpotifyConnectVolume();
   var spotifyAudio=new SpotifyAudioEngine();
+  bool allowWindowsSpotify=true;
+  SpotifyAudioEngine.Request? directRequest=null;string? directDevice=null;bool directBusy=false;
   var audioSnapshot=new SpotifyAudioEngine.Snapshot(0,0,false,0);
   var volumeRoute=SpotifyAudioEngine.Route.None;
   SpotifyAudioEngine.Request? queuedVolume=null;
@@ -337,31 +340,38 @@ internal static class Program {
   volume.IsEnabled=false;
   void UpdateVolumeUI(){
    bool linked=bridge.Read(out double v);
-   var route=SpotifyAudioEngine.SelectRoute(linked,audioSnapshot.Count);
-   if(route!=volumeRoute){queuedVolume=null;volumeUntil=DateTime.MinValue;volumeRoute=route;}
+   var route=SpotifyAudioEngine.SelectRoute(linked,audioSnapshot.Count,spotifyConnect.Configured,spotifyConnect.Current!=null,allowWindowsSpotify);
+   if(route!=volumeRoute){queuedVolume=null;directRequest=null;directDevice=null;volumeUntil=DateTime.MinValue;volumeRoute=route;}
    volume.IsEnabled=route!=SpotifyAudioEngine.Route.None;
    volume.ToolTip=route switch{
     SpotifyAudioEngine.Route.Bridge=>"Spotify internal volume · optional Spicetify connected.",
+    SpotifyAudioEngine.Route.Direct=>"Official Spotify Connect volume · "+spotifyConnect.Status,
     SpotifyAudioEngine.Route.Windows=>"Spotify Windows app volume · independent of Spotify internal slider. Windows mute is preserved.",
-    _=>"Play audio in Spotify to create a Windows audio session."};
-   if(route==SpotifyAudioEngine.Route.None){volumeText.Text="Open Spotify";return;}
-   if(volume.IsMouseCaptureWithin||queuedVolume!=null||nativeWriteBusy||DateTime.UtcNow<volumeUntil)return;
-   double actual=linked?v:audioSnapshot.Volume;
+    _=>spotifyConnect.Configured?spotifyConnect.Status:allowWindowsSpotify?"Play audio in Spotify to create a Windows audio session.":"Connect Spotify in Control Center → Permissions for direct volume."};
+   if(route==SpotifyAudioEngine.Route.None){volumeText.Text=spotifyConnect.Configured?"Spotify unavailable":allowWindowsSpotify?"Open Spotify":"Connect Spotify";return;}
+   if(volume.IsMouseCaptureWithin||queuedVolume!=null||directRequest!=null||nativeWriteBusy||directBusy||DateTime.UtcNow<volumeUntil)return;
+   double actual=route==SpotifyAudioEngine.Route.Bridge?v:route==SpotifyAudioEngine.Route.Direct?(spotifyConnect.Current?.Volume??0)/100d:audioSnapshot.Volume;
    syncing=true;try{
     if(Math.Abs(volume.Value-actual*100)>.05)volume.Value=actual*100;
-    volumeText.Text=(!linked&&audioSnapshot.Muted?"Muted":linked?"Spotify":"Windows")+$" · {volume.Value:0}%";
+    volumeText.Text=(route==SpotifyAudioEngine.Route.Windows?(audioSnapshot.Muted?"Muted":"Windows"):"Spotify")+$" · {volume.Value:0}%";
    }finally{syncing=false;}
   }
   var volumeSyncTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
   volumeSyncTimer.Tick+=async (_,_)=>{
-   if(!window.IsVisible||!volumeRow.IsVisible)return;
-   UpdateVolumeUI();
+   if(!window.IsVisible)return;
+   if(volumeRow.IsVisible)UpdateVolumeUI();
+   if(!directBusy&&directRequest is SpotifyAudioEngine.Request direct&&directDevice is string target&&!volume.IsMouseCaptureWithin&&Environment.TickCount64-direct.Created>=350){
+    directRequest=null;directDevice=null;
+    if(volumeRoute==SpotifyAudioEngine.Route.Direct&&Environment.TickCount64-direct.Created<=3000&&spotifyConnect.Current?.Id==target){
+     directBusy=true;try{bool sent=await spotifyConnect.SetVolumeAsync((int)Math.Round(direct.Value*100),target,direct.Created);volumeUntil=sent?DateTime.UtcNow.AddSeconds(3):DateTime.MinValue;if(!sent)volumeText.Text="Spotify unavailable";}finally{directBusy=false;}
+    }
+   }
    if(nativeWriteBusy||queuedVolume is not SpotifyAudioEngine.Request request)return;
    queuedVolume=null;
    if(volumeRoute!=SpotifyAudioEngine.Route.Windows||!SpotifyAudioEngine.IsFresh(request,Environment.TickCount64))return;
    nativeWriteBusy=true;
    try{
-    int written=await System.Threading.Tasks.Task.Run(()=>spotifyAudio.Write(request.Value,()=>!bridge.Read(out double ignored)&&SpotifyAudioEngine.IsFresh(request,Environment.TickCount64)));
+    int written=await System.Threading.Tasks.Task.Run(()=>spotifyAudio.Write(request.Value,()=>!bridge.Read(out double ignored)&&!spotifyConnect.Configured&&allowWindowsSpotify&&SpotifyAudioEngine.IsFresh(request,Environment.TickCount64)));
     if(written==0&&volumeRoute==SpotifyAudioEngine.Route.Windows){volumeUntil=DateTime.MinValue;volumeText.Text="Waiting for Spotify";}
    }finally{nativeWriteBusy=false;}
   };
@@ -372,8 +382,11 @@ internal static class Program {
    double value=volume.Value/100;
    if(volumeRoute==SpotifyAudioEngine.Route.Bridge){
     if(!bridge.Set(value)){UpdateVolumeUI();return;}
+   }else if(volumeRoute==SpotifyAudioEngine.Route.Direct){
+    if(spotifyConnect.Current is not SpotifyConnectVolume.Device target){UpdateVolumeUI();return;}
+    directRequest=new(value,Environment.TickCount64);directDevice=target.Id;
    }else if(volumeRoute==SpotifyAudioEngine.Route.Windows){
-    if(bridge.Read(out double ignored)){UpdateVolumeUI();return;}
+    if(bridge.Read(out double ignored)||spotifyConnect.Configured||!allowWindowsSpotify){UpdateVolumeUI();return;}
     queuedVolume=new(value,Environment.TickCount64);
    }else return;
    volumeText.Text=(volumeRoute==SpotifyAudioEngine.Route.Windows?(audioSnapshot.Muted?"Muted":"Windows"):"Spotify")+$" · {volume.Value:0}%";
@@ -464,12 +477,46 @@ internal static class Program {
     });
     int tier=RenderCapability.Tier>>16;
     readinessSummary.Text=report.write=="Available"&&report.audio=="Available"?"Core setup checks passed · adaptive mode ready.":"Setup checks complete · see Permissions for items to review.";
-    diagnostics.Text="Last checked: "+DateTime.Now.ToString("h:mm:ss tt")+"\nUpdate folder: "+report.target+" · "+report.write+"\nAudio endpoints: "+report.audio+"\nSpotify bridge: "+(spotify?"Connected":"Optional bridge not connected")+"\nGraphics tier: "+tier+"\n"+report.driver+"\n"+(report.write!="Available"?"Verify the permanent installation or move Eclipse to a writable user folder.\n":"")+(report.audio!="Available"?"Connect an audio output and check Windows sound settings.\n":"")+(tier==0?"Software rendering detected; consider Lightweight mode.\n":"")+"Core features run without administrator access. CPU temperature permission is requested only if you click Allow access.";
+    diagnostics.Text="Last checked: "+DateTime.Now.ToString("h:mm:ss tt")+"\nUpdate folder: "+report.target+" · "+report.write+"\nAudio endpoints: "+report.audio+"\nSpotify bridge: "+(spotify?"Connected":"Optional bridge not connected")+"\nDirect Spotify: "+(spotifyConnect.Configured?spotifyConnect.Status:"Optional connection not set up")+"\nGraphics tier: "+tier+"\n"+report.driver+"\n"+(report.write!="Available"?"Verify the permanent installation or move Eclipse to a writable user folder.\n":"")+(report.audio!="Available"?"Connect an audio output and check Windows sound settings.\n":"")+(tier==0?"Software rendering detected; consider Lightweight mode.\n":"")+"Core features run without administrator access. CPU temperature permission is requested only if you click Allow access.";
    }catch{diagnostics.Text=readinessSummary.Text="Some setup checks could not complete.";}
    finally{checkAccess.Content="Run compatibility checks";checkAccess.IsEnabled=true;}
   }
   checkAccess.Click+=async (_,_)=>await CheckAccess();
   Option("autoCompatibility","Run setup checks automatically",compatibility);
+  allowWindowsSpotify=!prefs.TryGetValue("spotifyWindowsFallback",out bool allowFallback)||allowFallback;
+  var spotifySection=new StackPanel{Margin=new Thickness(0,8,0,8)};
+  spotifySection.Children.Add(new TextBlock{Text="SPOTIFY DIRECT VOLUME",Foreground=Brushes.White,FontSize=15});
+  spotifySection.Children.Add(new TextBlock{Text="Optional Spotify Premium connection. No Spicetify or Windows mixer needed for supported devices. Approve access once in your browser.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)});
+  var spotifyStatus=new TextBlock{Text=spotifyConnect.Status,Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,6)};
+  var idField=new TextBox{Text=spotifyConnect.ClientId,MaxLength=32,Margin=new Thickness(0,3,0,6),ToolTip="Public Client ID only. Never enter a client secret."};
+  var deviceField=new TextBox{Text=spotifyConnect.DeviceName,MaxLength=100,Margin=new Thickness(0,3,0,6),ToolTip="Exact name shown for this computer in Spotify Connect."};
+  spotifySection.Children.Add(new TextBlock{Text="Preconfigured Spotify Client ID (public)",Foreground=Brushes.Silver});spotifySection.Children.Add(idField);
+  spotifySection.Children.Add(new TextBlock{Text="This PC's Spotify device name",Foreground=Brushes.Silver});spotifySection.Children.Add(deviceField);
+  var connectSpotify=new Button{Content="Connect Spotify",Margin=new Thickness(0,4,0,4)};Round(connectSpotify);connectSpotify.Width=180;
+  var disconnectSpotify=new Button{Content="Disconnect Spotify",Margin=new Thickness(0,4,0,4),IsEnabled=spotifyConnect.Configured};Round(disconnectSpotify);disconnectSpotify.Width=180;
+  spotifySection.Children.Add(connectSpotify);spotifySection.Children.Add(disconnectSpotify);spotifySection.Children.Add(spotifyStatus);
+  var mixerOption=new CheckBox{Content="Allow Windows app-volume fallback when not connected",Foreground=Brushes.White,IsChecked=allowWindowsSpotify,Margin=new Thickness(0,8,0,4)};
+  mixerOption.Click+=(_,_)=>{allowWindowsSpotify=mixerOption.IsChecked==true;prefs["spotifyWindowsFallback"]=allowWindowsSpotify;queuedVolume=null;SavePrefs();UpdateVolumeUI();};
+  spotifySection.Children.Add(mixerOption);compatibility.Children.Add(spotifySection);
+  bool spotifySetupBusy=false;
+  connectSpotify.Click+=async (_,_)=>{
+   if(spotifySetupBusy)return;spotifySetupBusy=true;queuedVolume=null;directRequest=null;allowWindowsSpotify=false;mixerOption.IsChecked=false;prefs["spotifyWindowsFallback"]=false;SavePrefs();connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;spotifyStatus.Text="Opening Spotify permission request…";
+   try{await spotifyConnect.ConnectAsync(idField.Text,deviceField.Text);if(spotifyConnect.Configured)await spotifyConnect.PollAsync();}
+   finally{spotifySetupBusy=false;connectSpotify.IsEnabled=true;disconnectSpotify.IsEnabled=spotifyConnect.Configured;spotifyStatus.Text=spotifyConnect.Status;UpdateVolumeUI();}
+  };
+  disconnectSpotify.Click+=async (_,_)=>{
+   if(spotifySetupBusy)return;spotifySetupBusy=true;connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;queuedVolume=null;directRequest=null;
+   try{await spotifyConnect.DisconnectAsync();}finally{spotifySetupBusy=false;connectSpotify.IsEnabled=true;disconnectSpotify.IsEnabled=spotifyConnect.Configured;spotifyStatus.Text=spotifyConnect.Status;UpdateVolumeUI();}
+  };
+  var spotifyConnectTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+  spotifyConnectTimer.Tick+=async (_,_)=>{
+   if(spotifySetupBusy){spotifyStatus.Text=spotifyConnect.Status;return;}
+   if(spotifyConnect.Configured&&window.IsVisible&&(volumeRow.IsVisible||compatibility.IsVisible)&&!directBusy)await spotifyConnect.PollAsync();
+   if(compatibility.IsVisible)spotifyStatus.Text=spotifyConnect.Status;
+   if(volumeRow.IsVisible)UpdateVolumeUI();
+  };
+  spotifyConnectTimer.Start();window.Closed+=(_,_)=>spotifyConnectTimer.Stop();
+
   Option("adaptive","Album artwork colors",appearance);
   Option("glass","Adaptive gradient",appearance);
   Option("visualizer","Music visualizer",appearance);if(!prefs.ContainsKey("skiaExperimental"))prefs["skiaExperimental"]=false;Option("skiaExperimental","Experimental Skia graphics",appearance);
@@ -1073,7 +1120,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   menu.Items.Add("Exit",null,(_,_)=>app.Shutdown());
   tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>window.Show();
   hide.Click+=(_,_)=>window.Hide(); exit.Click+=(_,_)=>app.Shutdown();
-  window.Closed+=(_,_)=>{queuedVolume=null;audioTimer.Stop();seekTimer.Stop();volumeSyncTimer.Stop();app.Shutdown();};
+  window.Closed+=(_,_)=>{queuedVolume=null;directRequest=null;audioTimer.Stop();seekTimer.Stop();volumeSyncTimer.Stop();app.Shutdown();};
   if (Array.Exists(args,a=>a=="--smoke-test")) {
    window.Loaded+=(_,_)=> { var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) }; timer.Tick+=(_,_)=>{timer.Stop(); Expand(true); SelectTab(2); ShowSection(2); cpuCard.Add(50,"50%"); ramCard.Add(75,"75%"); var finish=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};finish.Tick+=(_,_)=>{finish.Stop();exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};finish.Start();}; timer.Start(); };
   }

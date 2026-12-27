@@ -5,7 +5,7 @@ using NAudio.CoreAudioApi;
 
 internal sealed class SpotifyAudioEngine
 {
-    internal enum Route { None, Windows, Bridge }
+    internal enum Route { None, Windows, Bridge, Direct }
     internal sealed record Session(double Volume, double Peak, bool Muted, bool DefaultOutput, bool Active);
     internal sealed record Snapshot(double Volume, double Peak, bool Muted, int Count);
     internal sealed record Request(double Value, long Created);
@@ -43,8 +43,8 @@ internal sealed class SpotifyAudioEngine
             }
         }
     }
-    internal static Route SelectRoute(bool bridgeAvailable, int sessionCount)
-        => bridgeAvailable ? Route.Bridge : sessionCount > 0 ? Route.Windows : Route.None;
+    internal static Route SelectRoute(bool bridgeAvailable, int sessionCount, bool directConfigured = false, bool directAvailable = false, bool allowWindows = true)
+        => directConfigured ? (directAvailable ? Route.Direct : Route.None) : bridgeAvailable ? Route.Bridge : allowWindows && sessionCount > 0 ? Route.Windows : Route.None;
     internal static Snapshot Aggregate(IEnumerable<Session> sessions)
     {
         Session? preferred = null;
@@ -109,7 +109,7 @@ internal sealed class SpotifyAudioEngine
             throw new InvalidOperationException("Audio session selection failed.");
         if (Aggregate(Array.Empty<Session>()).Count != 0 || SelectRoute(false, 0) != Route.None ||
             SelectRoute(false, 1) != Route.Windows || SelectRoute(true, 1) != Route.Bridge ||
-            SelectRoute(true, 0) != Route.Bridge || IsFresh(new(.4, 100), 1601) || !IsFresh(new(.4, 100), 200))
+            SelectRoute(true, 0) != Route.Bridge || SelectRoute(false, 1, true, true) != Route.Direct || SelectRoute(true, 1, true, true) != Route.Direct || SelectRoute(true, 1, true, false) != Route.None || SelectRoute(false, 1, true, false) != Route.None || SelectRoute(false, 1, false, false, false) != Route.None || IsFresh(new(.4, 100), 1601) || !IsFresh(new(.4, 100), 200))
             throw new InvalidOperationException("Audio route or stale-write guard failed.");
         var actual = new SpotifyAudioEngine().Read();
         return $"Native audio selection, mute state, output priority, route switching and stale-write guards passed. Windows Core Audio probe: {actual.Count} Spotify sessions (Spotify not required on CI).";
