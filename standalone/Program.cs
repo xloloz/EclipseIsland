@@ -37,6 +37,21 @@ internal static class Program {
  static bool OfflineLicense=false;
  static long OfflineExpires=0;
  static long LicenseExpires=0;
+ static long VerifiedWall=0,VerifiedTick=0;
+ static bool ClockSuspect()=>VerifiedWall>0&&DateTimeOffset.UtcNow.ToUnixTimeSeconds()+10<VerifiedWall+Math.Max(0,Environment.TickCount64-VerifiedTick)/1000;
+ static void MarkVerifiedClock(){VerifiedWall=DateTimeOffset.UtcNow.ToUnixTimeSeconds();VerifiedTick=Environment.TickCount64;}
+ static void CheckOfflineClock(string cache,byte[] scope){
+  var path=cache+".clock";
+  var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+  var prior=long.Parse(System.Text.Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(path),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser)),System.Globalization.CultureInfo.InvariantCulture);
+  if(now+10<prior||ClockSuspect())throw new InvalidOperationException("Clock changed. Online verification required.");
+ }
+ static void SaveClock(string cache,byte[] scope){
+  var path=cache+".clock";
+  var bytes=System.Text.Encoding.UTF8.GetBytes(DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+  System.IO.File.WriteAllBytes(path+".tmp",System.Security.Cryptography.ProtectedData.Protect(bytes,scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));
+  System.IO.File.Move(path+".tmp",path,true);
+ }
  static void ValidateOffline(string json,string publicKey){
   using var doc=System.Text.Json.JsonDocument.Parse(json);
   var bytes=Convert.FromBase64String(doc.RootElement.GetProperty("payload").GetString()!);
@@ -84,10 +99,11 @@ internal static class Program {
      var json=auth.GetRawText();ValidateOffline(json,publicKey);
      System.IO.File.WriteAllBytes(cache,System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes(json),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));
     }
-    LicenseExpires=serverExpiry;
+    LicenseExpires=serverExpiry;MarkVerifiedClock();SaveClock(cache,scope);
     }catch(Exception ex) when(string.IsNullOrEmpty(entered)&&(ex is System.Threading.Tasks.TaskCanceledException||ex is System.Net.Http.HttpRequestException h&&h.StatusCode==null&&h.HttpRequestError is System.Net.Http.HttpRequestError.NameResolutionError or System.Net.Http.HttpRequestError.ConnectionError)){
+     CheckOfflineClock(cache,scope);
      var bytes=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(cache),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);
-     ValidateOffline(System.Text.Encoding.UTF8.GetString(bytes),publicKey);OfflineLicense=true;LicenseExpires=0;
+     ValidateOffline(System.Text.Encoding.UTF8.GetString(bytes),publicKey);OfflineLicense=true;LicenseExpires=0;MarkVerifiedClock();SaveClock(cache,scope);
     }catch{try{System.IO.File.Delete(cache);}catch{}throw;}
  }
  static bool RequireLicense(string[] args){
@@ -514,7 +530,7 @@ internal static class Program {
   var deviceStatus=new TextBlock{Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified at startup.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(deviceStatus);
   var licenseCountdown=new TextBlock{Foreground=Brushes.White,FontSize=15,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,4)};security.Children.Add(licenseCountdown);
   string Remaining(long expiry){if(expiry<=0)return "Not available";var seconds=Math.Max(0,expiry-DateTimeOffset.UtcNow.ToUnixTimeSeconds());if(seconds==0)return "Expired";var t=TimeSpan.FromSeconds(seconds);return $"{t.Days}d {t.Hours:00}h {t.Minutes:00}m {t.Seconds:00}s";}
-  void RefreshLicenseCountdown(){licenseCountdown.Text="License remaining: "+(LicenseExpires>0?Remaining(LicenseExpires):"Verify online for full expiry")+"\nOffline authorization: "+Remaining(OfflineExpires);}
+  void RefreshLicenseCountdown(){licenseCountdown.Foreground=(LicenseExpires>0&&LicenseExpires-DateTimeOffset.UtcNow.ToUnixTimeSeconds()<86400)||(OfflineLicense&&OfflineExpires-DateTimeOffset.UtcNow.ToUnixTimeSeconds()<3600)?Brushes.Orange:Brushes.White;licenseCountdown.Text="License remaining: "+(LicenseExpires>0?Remaining(LicenseExpires):"Verify online for full expiry")+"\nOffline authorization: "+Remaining(OfflineExpires);}
   RefreshLicenseCountdown();
   var countdownTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};countdownTimer.Tick+=(_,_)=>{if(licenseCountdown.IsVisible)RefreshLicenseCountdown();};window.Loaded+=(_,_)=>countdownTimer.Start();window.Closed+=(_,_)=>countdownTimer.Stop();
   var deviceCheck=new Button{Content="Initialize secure device identity",Width=260,Margin=new Thickness(0,4,0,4)};Round(deviceCheck);security.Children.Add(deviceCheck);
@@ -539,7 +555,7 @@ internal static class Program {
   if(!Array.Exists(args,a=>a=="--smoke-test")){
    var licenseTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};
    licenseTimer.Tick+=async (_,_)=>{if(licenseBusy)return;licenseBusy=true;try{await VerifyDeviceLicense(licensePath);deviceStatus.Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified online. Last verified: "+DateTime.Now.ToString("g");}catch{app.Shutdown();}finally{licenseBusy=false;}};
-   var expiryTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};expiryTimer.Tick+=(_,_)=>{if(OfflineLicense&&DateTimeOffset.UtcNow.ToUnixTimeSeconds()>=OfflineExpires)app.Shutdown();};
+   var expiryTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};expiryTimer.Tick+=(_,_)=>{long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();if(ClockSuspect()||(OfflineLicense&&now>=OfflineExpires)||(LicenseExpires>0&&now>=LicenseExpires)){app.Shutdown();return;}if(!licenseBusy&&OfflineLicense){try{SaveClock(licensePath+".offline",System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1"));}catch{app.Shutdown();}}};
    window.Loaded+=(_,_)=>{licenseTimer.Start();expiryTimer.Start();};window.Closed+=(_,_)=>expiryTimer.Stop();
    window.Closed+=(_,_)=>licenseTimer.Stop();
   }
