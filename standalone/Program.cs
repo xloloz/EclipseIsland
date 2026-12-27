@@ -632,20 +632,30 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
    var firstDay=new DateTime(today.Year,today.Month,1);for(int i=0;i<(int)firstDay.DayOfWeek;i++)days.Children.Add(new Border());
    for(int d=1;d<=DateTime.DaysInMonth(today.Year,today.Month);d++)days.Children.Add(new Border{Height=30,Margin=new Thickness(3,1,3,1),CornerRadius=new CornerRadius(8),Background=d==today.Day?new SolidColorBrush(Color.FromRgb(65,85,110)):Brushes.Transparent,Child=new TextBlock{Text=d.ToString(),Foreground=Brushes.White,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}});}
   RefreshCalendar();
+  var gamingPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(16,4,16,8)};
+  gamingPage.Children.Add(new TextBlock{Text="G A M I N G   /   L I V E",Foreground=Brushes.Silver,FontSize=11});
+  var gamingState=new TextBlock{FontSize=21,Foreground=Brushes.White,Margin=new Thickness(0,5,0,8)};gamingPage.Children.Add(gamingState);
+  var gamingCards=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};
+  TextBlock GamingCard(string label){var body=new StackPanel();body.Children.Add(new TextBlock{Text=label,Foreground=Brushes.Silver,FontSize=11});var value=new TextBlock{Foreground=Brushes.White,FontSize=20,TextWrapping=TextWrapping.Wrap};body.Children.Add(value);gamingCards.Children.Add(new Border{Background=new SolidColorBrush(Color.FromArgb(110,48,44,65)),CornerRadius=new CornerRadius(14),Padding=new Thickness(12),Margin=new Thickness(3),Child=body});return value;}
+  var gamingRam=GamingCard("AVAILABLE RAM");var gamingMode=GamingCard("ECLIPSE PROFILE");gamingPage.Children.Add(gamingCards);
+  gamingPage.Children.Add(new TextBlock{Text="FPS and frame time: open Hardware capture controls to configure telemetry.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(4,8,4,0)});
+  var gamingRefresh=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+  void RefreshGaming(){if(!gamingPage.IsVisible)return;gamingState.Text=gameRunning?"Game detected":"Ready to play";gamingMode.Text=Enabled("gamingReduction")&&gameRunning?"Reduced load":"Normal";try{gamingRam.Text=(new Microsoft.VisualBasic.Devices.ComputerInfo().AvailablePhysicalMemory/1073741824.0).ToString("0.0")+" GB";}catch{gamingRam.Text="Unavailable";}}
+  gamingRefresh.Tick+=(_,_)=>RefreshGaming();gamingPage.IsVisibleChanged+=(_,_)=>{if(gamingPage.IsVisible){RefreshGaming();gamingRefresh.Start();}else gamingRefresh.Stop();};window.Closed+=(_,_)=>gamingRefresh.Stop();
   int selectedTab=0;Action<int>? resizeTab=null;
-  var tabButtons=new Button[3];
+  var tabButtons=new Button[4];
   void SelectTab(int index){
    selectedTab=index;resizeTab?.Invoke(index);var music=index==0?Visibility.Visible:Visibility.Collapsed;
    trackRow.Visibility=expandedBars.Visibility=timeline.Visibility=mediaPanel.Visibility=volumeRow.Visibility=music;
    settingsPage.Visibility=index==2?Visibility.Visible:Visibility.Collapsed;
-   widgetsPage.Visibility=index==1?Visibility.Visible:Visibility.Collapsed;
+   widgetsPage.Visibility=index==1?Visibility.Visible:Visibility.Collapsed;gamingPage.Visibility=index==3?Visibility.Visible:Visibility.Collapsed;
    if(index==1)RefreshCalendar();clockLabel.Text=DateTime.Now.ToString("h:mm tt");dateLabel.Text=DateTime.Now.ToString("dddd, MMMM d");
-   for(int i=0;i<3;i++)if(tabButtons[i]!=null)tabButtons[i].Background=i==index?new SolidColorBrush(Color.FromRgb(65,65,72)):Brushes.Transparent;
+   for(int i=0;i<4;i++)if(tabButtons[i]!=null)tabButtons[i].Background=i==index?new SolidColorBrush(Color.FromRgb(65,65,72)):Brushes.Transparent;
   }
-  string[] tabNames={"Music","Widgets","Settings"};string[] tabPaths={"M 8,3 L 18,1 18,14 14,17 10,16 10,13 15,11 15,5 8,7 8,17 4,20 0,19 0,16 5,14 5,4 Z","M 1,1 H 9 V 9 H 1 Z M 12,1 H 20 V 9 H 12 Z M 1,12 H 9 V 20 H 1 Z M 12,12 H 20 V 20 H 12 Z","M 1,3 H 20 V 5 H 1 Z M 1,9 H 20 V 11 H 1 Z M 1,15 H 20 V 17 H 1 Z M 5,1 H 8 V 7 H 5 Z M 13,7 H 16 V 13 H 13 Z M 7,13 H 10 V 19 H 7 Z"};
-  for(int i=0;i<3;i++){int index=i;var b=new Button{Width=32,Height=26,Margin=new Thickness(2),ToolTip=tabNames[i],Content=new System.Windows.Shapes.Path{Data=Geometry.Parse(tabPaths[i]),Fill=Brushes.White,Width=14,Height=14,Stretch=Stretch.Uniform}};Round(b);tabButtons[i]=b;b.Click+=(_,_)=>SelectTab(index);tabs.Children.Add(b);}
+  string[] tabNames={"Music","Widgets","Settings","Gaming"};string[] tabPaths={"M 8,3 L 18,1 18,14 14,17 10,16 10,13 15,11 15,5 8,7 8,17 4,20 0,19 0,16 5,14 5,4 Z","M 1,1 H 9 V 9 H 1 Z M 12,1 H 20 V 9 H 12 Z M 1,12 H 9 V 20 H 1 Z M 12,12 H 20 V 20 H 12 Z","M 1,3 H 20 V 5 H 1 Z M 1,9 H 20 V 11 H 1 Z M 1,15 H 20 V 17 H 1 Z M 5,1 H 8 V 7 H 5 Z M 13,7 H 16 V 13 H 13 Z M 7,13 H 10 V 19 H 7 Z","M 5,5 H 15 Q 18,5 19,9 L 20,15 Q 20,18 17,17 L 14,14 H 6 L 3,17 Q 0,18 0,15 L 1,9 Q 2,5 5,5 Z M 4,8 V 13 M 2,10 H 7 M 14,9 H 16 M 17,12 H 19"};
+  for(int i=0;i<4;i++){int index=i;var b=new Button{Width=32,Height=26,Margin=new Thickness(2),ToolTip=tabNames[i],Content=new System.Windows.Shapes.Path{Data=Geometry.Parse(tabPaths[i]),Fill=Brushes.White,Width=14,Height=14,Stretch=Stretch.Uniform}};Round(b);tabButtons[i]=b;b.Click+=(_,_)=>SelectTab(index);tabs.Children.Add(b);}
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel);var dragHeader=new Grid{Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Stretch,Visibility=Visibility.Collapsed};dragHeader.Children.Add(tabs);content.Children.Add(dragHeader); var musicHeader=new Grid{Margin=new Thickness(10,0,10,0)};musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});musicHeader.Children.Add(trackRow);Grid.SetColumn(mediaPanel,1);musicHeader.Children.Add(mediaPanel);content.Children.Add(musicHeader);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
-  mediaPanel.Visibility=Visibility.Collapsed;content.Children.Add(widgetsPage);content.Children.Add(settingsPage);
+  mediaPanel.Visibility=Visibility.Collapsed;content.Children.Add(widgetsPage);content.Children.Add(settingsPage);content.Children.Add(gamingPage);
   var bubble=new Border { Width=240, Height=40, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
   var glass=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.8,1)};glass.GradientStops.Add(new GradientStop(Color.FromRgb(30,40,34),0));glass.GradientStops.Add(new GradientStop(Color.FromRgb(7,7,10),.55));glass.GradientStops.Add(new GradientStop(Color.FromRgb(14,20,17),1));bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[0].Color=Color.FromRgb((byte)(a.R*.38),(byte)(a.G*.38),(byte)(a.B*.38));glass.GradientStops[2].Color=Color.FromRgb((byte)(a.R*.17),(byte)(a.G*.17),(byte)(a.B*.17));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
@@ -668,7 +678,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   var dragOption=new CheckBox{Content="Allow mouse dragging",Foreground=Brushes.White,IsChecked=Enabled("allowDrag"),Margin=new Thickness(4)};
   dragOption.Click+=(_,_)=>{prefs["allowDrag"]=dragOption.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};generalSection.Children.Insert(0,dragOption);
   bool isExpanded=false;
-  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:390;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==2?700:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  resizeTab=index=>{if(!isExpanded)return;double h=index==0?260:index==1?350:index==3?280:420;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==2?700:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
   int stabilityStage=0;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
@@ -759,7 +769,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
    bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Height,height,duration){EasingFunction=ease});
    panel.Visibility=expanded?Visibility.Collapsed:Visibility.Visible;tabs.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;dragHeader.Visibility=tabs.Visibility;
-   if(expanded) SelectTab(0);else{settingsPage.Visibility=widgetsPage.Visibility=Visibility.Collapsed;}
+   if(expanded) SelectTab(0);else{settingsPage.Visibility=widgetsPage.Visibility=gamingPage.Visibility=Visibility.Collapsed;}
    expandedBars.Visibility=trackRow.Visibility=timeline.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
    volumeRow.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
    mediaPanel.IsHitTestVisible=expanded;
