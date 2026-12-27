@@ -165,8 +165,9 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
+  if(args.Length==2&&args[0]=="--component-sensor-test"){System.IO.File.WriteAllText(args[1],ComponentSensorEngine.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
-  if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();var sensorFirst=EclipseSensorEngine.Read();System.Threading.Thread.Sleep(1200);var second=EclipseSensorEngine.Read();if(sensorFirst.FreeRamGb is not double free||free<=0||second.RamPercent is not double ram||ram<0||ram>100||second.CpuPercent is not double cpu||cpu<0||cpu>100)throw new InvalidOperationException("Native sensor smoke test failed");return;}
+  if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();ComponentSensorEngine.SelfTest();var sensorFirst=EclipseSensorEngine.Read();System.Threading.Thread.Sleep(1200);var second=EclipseSensorEngine.Read();if(sensorFirst.FreeRamGb is not double free||free<=0||second.RamPercent is not double ram||ram<0||ram>100||second.CpuPercent is not double cpu||cpu<0||cpu>100)throw new InvalidOperationException("Native sensor smoke test failed");return;}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   int startupDelay=10;try{using var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\EclipseIsland");startupDelay=Math.Clamp((int)(k?.GetValue("StartupDelay")??10),0,60);}catch{}
@@ -337,10 +338,14 @@ internal static class Program {
   hardware.Children.Add(specs);
   var inventoryText=new TextBlock{Text="Scan to identify installed components. Unsupported readings remain unavailable.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
   var inventoryButton=new Button{Content="Scan My PC",Width=180,Margin=new Thickness(0,4,0,4)};Round(inventoryButton);
-  var adapterText=new TextBlock{Text="GPU adapter readings appear when checked.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
-  var adapterButton=new Button{Content="Read individual GPUs",Width=190,Margin=new Thickness(0,4,0,4)};Round(adapterButton);
-  adapterButton.Click+=async (_,_)=>{if(manualSafeMode){adapterText.Text="Monitoring paused in safe mode.";return;}adapterButton.IsEnabled=false;try{var readings=await System.Threading.Tasks.Task.Run(GpuInventorySensors.ReadAdapters);adapterText.Text=readings.Length==0?"GPU counters unavailable":string.Join("\n\n",System.Linq.Enumerable.Select(readings,a=>$"{a.Id}\nPeak engine: {a.EnginePercent?.ToString("0")??"—"} % · Dedicated: {a.DedicatedGb?.ToString("0.0")??"—"} GB · Shared: {a.SharedGb?.ToString("0.0")??"—"} GB"));}catch{adapterText.Text="GPU counters unavailable.";}finally{adapterButton.IsEnabled=true;}};
-  var inventoryPanel=new StackPanel();inventoryPanel.Children.Add(new TextBlock{Text="MY PC / HARDWARE INVENTORY",Foreground=Brushes.White,FontSize=15});inventoryPanel.Children.Add(inventoryButton);inventoryPanel.Children.Add(inventoryText);inventoryPanel.Children.Add(adapterButton);inventoryPanel.Children.Add(adapterText);
+  var componentStatus=new TextBlock{Text="Live component readings refresh while this panel is open.",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,4)};
+  var adapterButton=new Button{Content="Refresh component sensors",Width=210,Margin=new Thickness(0,4,0,4)};Round(adapterButton);
+  var adapterText=new TextBlock{Text="Waiting for readings…",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,10)};
+  var coreText=new TextBlock{Text="Waiting for readings…",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,10)};
+  var driveText=new TextBlock{Text="Waiting for readings…",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
+  var inventoryPanel=new StackPanel();inventoryPanel.Children.Add(new TextBlock{Text="MY PC / HARDWARE INVENTORY",Foreground=Brushes.White,FontSize=15});inventoryPanel.Children.Add(inventoryButton);inventoryPanel.Children.Add(inventoryText);inventoryPanel.Children.Add(componentStatus);inventoryPanel.Children.Add(adapterButton);
+  void AddSensorSection(string heading,TextBlock readings){inventoryPanel.Children.Add(new TextBlock{Text=heading,Foreground=Brushes.White,FontSize=13,Margin=new Thickness(0,6,0,0)});inventoryPanel.Children.Add(readings);}
+  AddSensorSection("INDIVIDUAL GPUs",adapterText);AddSensorSection("LOGICAL CPU PROCESSORS",coreText);AddSensorSection("PHYSICAL DRIVES",driveText);
   hardware.Children.Add(new Border{CornerRadius=new CornerRadius(12),Background=new SolidColorBrush(Color.FromRgb(30,30,38)),Padding=new Thickness(12),Margin=new Thickness(0,8,0,8),Child=inventoryPanel});
   inventoryButton.Click+=async (_,_)=>{inventoryButton.IsEnabled=false;inventoryText.Text="Scanning local hardware…";try{inventoryText.Text=await System.Threading.Tasks.Task.Run(HardwareInventory.Scan);}catch{inventoryText.Text="Hardware inventory unavailable.";}finally{inventoryButton.IsEnabled=true;}};
 
@@ -735,6 +740,33 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(166
   int stabilityStage=0;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
+  var componentTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
+  bool componentBusy=false;long nextComponentRead=0;
+  bool ComponentVisible()=>inventoryPanel.IsVisible&&Window.GetWindow(inventoryPanel) is Window owner&&owner.WindowState!=WindowState.Minimized;
+  bool ComponentPaused()=>manualSafeMode||!Enabled("resourceMonitor");
+  bool ComponentReduced()=>profile==0||batteryReduced||(Enabled("gamingReduction")&&gameRunning)||(Enabled("smartPerformance")&&resourcePressure);
+  string ComponentPercent(double? value)=>value is double v?$"{v:0}%":"—";
+  string ComponentGb(double? value)=>value is double v?$"{v:0.0} GB":"—";
+  async System.Threading.Tasks.Task RefreshComponents(bool manual=false){
+   if(!ComponentVisible()||componentBusy)return;
+   if(ComponentPaused()){componentStatus.Text=manualSafeMode?"Safe mode: component monitoring paused.":"Component monitoring disabled.";adapterText.Text=coreText.Text=driveText.Text="Paused";nextComponentRead=0;return;}
+   if(!manual&&Environment.TickCount64<nextComponentRead)return;
+   bool reduced=ComponentReduced();componentBusy=true;adapterButton.IsEnabled=false;
+   componentStatus.Text="Reading local Windows counters…";
+   try{
+    var reading=await System.Threading.Tasks.Task.Run(()=>ComponentSensorEngine.Read(reduced&&!manual));
+    if(!ComponentVisible()||ComponentPaused())return;
+    adapterText.Text=reading.Gpus.Count==0?"GPU counters unavailable.":string.Join("\n\n",System.Linq.Enumerable.Select(reading.Gpus,a=>$"{a.Id}\nPeak engine: {ComponentPercent(a.EnginePercent)} · Dedicated: {ComponentGb(a.DedicatedGb)} · Shared: {ComponentGb(a.SharedGb)}"));
+    coreText.Text=reading.Processors.Count==0?"Per-processor counters unavailable.":string.Join("\n",System.Linq.Enumerable.Select(System.Linq.Enumerable.Chunk(reading.Processors,2),pair=>string.Join("     ·     ",System.Linq.Enumerable.Select(pair,c=>$"G{c.Group} / CPU {c.LogicalProcessor}: {ComponentPercent(c.UsagePercent)}"))));
+    driveText.Text=reading.Drives.Count==0?"Physical disk counters unavailable.":string.Join("\n\n",System.Linq.Enumerable.Select(reading.Drives,d=>$"Disk {d.Name}\nActive: {ComponentPercent(d.ActivityPercent)} · Read: {ComponentSensorEngine.FormatRate(d.ReadBytesPerSecond)} · Write: {ComponentSensorEngine.FormatRate(d.WriteBytesPerSecond)}"));
+    componentStatus.Text=$"Last reading: {reading.SampledAt.ToLocalTime():h:mm:ss tt} · "+(reduced?"Reduced refresh (30s)":"Refresh (10s)");
+   }catch{if(ComponentVisible()&&!ComponentPaused()){componentStatus.Text="Component readings unavailable.";adapterText.Text=coreText.Text=driveText.Text="Unavailable";}}
+   finally{componentBusy=false;adapterButton.IsEnabled=true;nextComponentRead=Environment.TickCount64+(ComponentReduced()?30000:10000);}
+  }
+  adapterButton.Click+=async (_,_)=>await RefreshComponents(true);
+  componentTimer.Tick+=async (_,_)=>await RefreshComponents();
+  inventoryPanel.IsVisibleChanged+=async (_,_)=>{if(inventoryPanel.IsVisible){nextComponentRead=0;componentTimer.Start();await RefreshComponents();}else componentTimer.Stop();};
+  window.Closed+=(_,_)=>componentTimer.Stop();
   hardware.Children.Insert(3,new CaptureTelemetryPanel(()=>manualSafeMode,()=>Enabled("gamingReduction")&&gameRunning));
   var gpuStatus=new TextBlock{Text="GPU temperature: not checked",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};hardware.Children.Add(new Border{CornerRadius=new CornerRadius(12),Background=new SolidColorBrush(Color.FromRgb(32,32,40)),Padding=new Thickness(12),Margin=new Thickness(0,8,0,8),Child=gpuStatus});
   if(!prefs.ContainsKey("liveGpu"))prefs["liveGpu"]=false;

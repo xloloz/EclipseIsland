@@ -39,6 +39,14 @@ jobs:
           $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList '--smoke-test' -PassThru
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Exit timed out' }
           if ($p.ExitCode -ne 0) { throw "Exit code $($p.ExitCode)" }
+      - name: Test live component counters and shared cache
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-component-test.txt'
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--component-sensor-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Component sensor test timed out' }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Component sensor test failed, exit $($p.ExitCode)" }
+          Get-Content $report
       - name: Include optional Spotify bridge setup
         shell: pwsh
         run: Copy-Item standalone/spicetify alpha-output/spicetify -Recurse
