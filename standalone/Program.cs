@@ -180,7 +180,7 @@ internal static class Program {
   if(args.Length==2&&args[0]=="--permanent-installer-test"){try{System.IO.File.WriteAllText(args[1],PermanentInstaller.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--spotify-media-test"){try{System.IO.File.WriteAllText(args[1],SpotifyMediaSelection.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--smart-recovery-test"){try{System.IO.File.WriteAllText(args[1],SettingsRecoveryStore.SelfTest()+"\n"+ModuleRecovery.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
-  if(args.Length==2&&args[0]=="--game-profiles-test"){try{System.IO.File.WriteAllText(args[1],GameProfilesEngine.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+  if(args.Length==2&&args[0]=="--game-profiles-test"){try{System.IO.File.WriteAllText(args[1],GameProfilesEngine.SelfTest()+"\n"+UpdatePolicy.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--spotify-audio-test"){try{System.IO.File.WriteAllText(args[1],SpotifyAudioEngine.SelfTest()+"\n"+SpotifyBridge.SelfTest()+"\n"+SpotifyConnectVolume.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--readiness-test"){try{System.IO.File.WriteAllText(args[1],StartupReadiness.SelfTest()+"\n"+PermanentUpdateTarget.SelfTest()+"\n"+SensorAccessSession.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
@@ -721,19 +721,19 @@ internal static class Program {
   Option("autoDownload","Automatically download updates");
   Option("autoInstall","Automatically install updates");
   if(!prefs.ContainsKey("instantInstall"))prefs["instantInstall"]=true;
-  Option("instantInstall","Install as soon as verified (unless gaming)");
-  Option("pauseGaming","Defer updates while gaming");
+  Option("instantInstall","Install as soon as verified (off: wait 5 min idle)");
+  Option("pauseGaming","Defer checks and automatic installs while gaming");
   bool gameRunning=false,gameScanBusy=false,betaGameDetectionKnown=false;int missingGameScans=0;GameTarget? detectedGame=null;Action? gameCaptureChanged=null;
   string GamePreference(GameTarget target)=>target.PreferenceKey;
   bool GamingReduced()=>GameProfilesEngine.ShouldReduce(gameRunning,Enabled("gamingReduction"),detectedGame,Enabled);
   var gamePreference=new CheckBox{Content="Reduce Eclipse activity for this game",Foreground=Brushes.White,IsEnabled=false};
   var gamePreferenceStatus=new TextBlock{Text="Launch a game to customize its profile.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};
-  void RefreshGamePreference(){gamePreference.IsEnabled=detectedGame!=null;gamePreference.IsChecked=detectedGame==null||Enabled(GamePreference(detectedGame));gamePreferenceStatus.Text=detectedGame is GameTarget g?GameDisplayName(g)+" · saved per executable name":"Launch a game to customize its profile.";}
+  void RefreshGamePreference(){gamePreference.IsEnabled=detectedGame!=null;gamePreference.IsChecked=detectedGame==null||Enabled(GamePreference(detectedGame));gamePreferenceStatus.Text=detectedGame is GameTarget g?GameDisplayName(g)+(g.Launcher!=null?" · "+g.Launcher:"")+" · saved per executable name":"Launch a game to customize its profile.";}
   gamePreference.Click+=(_,_)=>{if(detectedGame is not GameTarget g)return;var key=GamePreference(g);bool had=prefs.TryGetValue(key,out bool previous);prefs[key]=gamePreference.IsChecked==true;if(!SavePrefs()){if(had)prefs[key]=previous;else prefs.Remove(key);RefreshGamePreference();}refreshBudget?.Invoke();};
-  string GameDisplayName(GameTarget target)=>target.Name.Equals("RocketLeague",StringComparison.OrdinalIgnoreCase)?"Rocket League":target.Name;
+  string GameDisplayName(GameTarget target)=>target.Name.Equals("RocketLeague",StringComparison.OrdinalIgnoreCase)?"Rocket League":!string.IsNullOrWhiteSpace(target.Title)?target.Title:target.Name;
   var gameStatus=new TextBlock{Foreground=Brushes.Silver,Text="Game detection starting…",Margin=new Thickness(0,6,0,6)};
   var gameTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
-  async System.Threading.Tasks.Task ScanGame(){if(gameScanBusy||!moduleRecovery.Begin(RecoveryModule.Games,autoModuleRecovery))return;gameScanBusy=true;try{var candidate=await System.Threading.Tasks.Task.Run(DetectGame);detectedGame=GameProfilesEngine.Debounce(detectedGame,candidate,ref missingGameScans);gameRunning=detectedGame!=null;betaGameDetectionKnown=true;gameStatus.Text=detectedGame is GameTarget game?"Game detected: "+GameDisplayName(game):"No supported game detected";moduleRecovery.Success(RecoveryModule.Games,detectedGame!=null?"Game detection active":"Waiting for a game");refreshBudget?.Invoke();}catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Games,ex);detectedGame=null;gameRunning=true;betaGameDetectionKnown=false;betaDiagnostics.BreakInterval();gameStatus.Text="Game detection unavailable";refreshBudget?.Invoke();}finally{gameScanBusy=false;moduleRecovery.End(RecoveryModule.Games);RefreshGamePreference();gameCaptureChanged?.Invoke();}}
+  async System.Threading.Tasks.Task ScanGame(){if(gameScanBusy||!moduleRecovery.Begin(RecoveryModule.Games,autoModuleRecovery))return;gameScanBusy=true;try{var candidate=await System.Threading.Tasks.Task.Run(DetectGame);detectedGame=GameProfilesEngine.Debounce(detectedGame,candidate,ref missingGameScans);gameRunning=detectedGame!=null;betaGameDetectionKnown=true;gameStatus.Text=detectedGame is GameTarget game?"Game detected: "+GameDisplayName(game)+(game.Launcher!=null?" · "+game.Launcher:""):"No supported game detected";moduleRecovery.Success(RecoveryModule.Games,detectedGame!=null?"Game detection active":"Waiting for a game");refreshBudget?.Invoke();}catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Games,ex);detectedGame=null;gameRunning=true;betaGameDetectionKnown=false;betaDiagnostics.BreakInterval();gameStatus.Text="Game detection unavailable";refreshBudget?.Invoke();}finally{gameScanBusy=false;moduleRecovery.End(RecoveryModule.Games);RefreshGamePreference();gameCaptureChanged?.Invoke();}}
   gameTimer.Tick+=async (_,_)=>await ScanGame();
   window.Loaded+=async (_,_)=>await ScanGame();
   gameTimer.Start();window.Closed+=(_,_)=>gameTimer.Stop();
@@ -757,8 +757,10 @@ internal static class Program {
   installButton.Click+=async (_,_)=>{if(installing)return;installing=true;try{if(readyPath==null||readyHash==null||readyTarget==null||readyVersion==null)return;if(stopSensorForUpdate!=null&&!await stopSensorForUpdate()){updateStatus.Text="Waiting for CPU sensor helper to stop. Try again.";return;}using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var runningVersion=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version!;var selected=PermanentUpdateTarget.Select(Environment.ProcessPath!,runningVersion,installFolder);if(!string.Equals(selected.Path,readyTarget,StringComparison.OrdinalIgnoreCase)||!PermanentUpdateTarget.Eligible(readyVersion,runningVersion,selected.Version)){updateStatus.Text="Installation location or version changed. Check again.";readyPath=null;readyHash=null;readyTarget=null;readyVersion=null;installButton.Visibility=Visibility.Collapsed;return;}var target=readyTarget;var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}finally{installing=false;}};
   bool checkingUpdate=false;
   async System.Threading.Tasks.Task CheckUpdate(bool manualDownload=false){
-   if(checkingUpdate||installing||readyPath!=null)return;if(Enabled("pauseGaming")&&await System.Threading.Tasks.Task.Run(GameRunning)){updateStatus.Text="Updates deferred while gaming.";return;}if(checkingUpdate||installing||readyPath!=null)return;checkingUpdate=true;updateButton.IsEnabled=false;updateStatus.Text="Checking signed beta releases…";
+   if(checkingUpdate||installing||readyPath!=null)return;checkingUpdate=true;updateButton.IsEnabled=false;updateStatus.Text="Checking signed beta releases…";
    try{
+    bool activeGame=Enabled("pauseGaming")&&(gameRunning||await System.Threading.Tasks.Task.Run(GameRunning));
+    if(!UpdatePolicy.MayCheck(Enabled("pauseGaming"),activeGame)){updateStatus.Text="Update checks deferred while gaming.";return;}
     using var keyStream=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("Eclipse.UpdatePublicKey.xml")??throw new InvalidOperationException("Publisher key unavailable");
     using var reader=new System.IO.StreamReader(keyStream);using var rsa=System.Security.Cryptography.RSA.Create();rsa.FromXmlString(await reader.ReadToEndAsync());
     using var http=new System.Net.Http.HttpClient{Timeout=TimeSpan.FromSeconds(20)};http.DefaultRequestHeaders.UserAgent.ParseAdd("EclipseIsland-Updater/8");
@@ -804,7 +806,24 @@ internal static class Program {
   var updateTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(5)};updateTimer.Tick+=async (_,_)=>{if(Enabled("autoCheck"))await CheckUpdate();};updateTimer.Start();
   window.Closed+=(_,_)=>updateTimer.Stop();
   var autoInstallTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
-  autoInstallTimer.Tick+=async (_,_)=>{if(!Enabled("autoInstall")||readyPath==null||checkingUpdate||installing||(!Enabled("instantInstall")&&!Idle()))return;try{if(await System.Threading.Tasks.Task.Run(GameRunning)||(!Enabled("instantInstall")&&!Idle())||!Enabled("autoInstall"))return;installButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}catch{}};
+  bool autoInstallChecking=false;
+  autoInstallTimer.Tick+=async (_,_)=>{
+   if(autoInstallChecking||readyPath==null||checkingUpdate||installing||!Enabled("autoInstall"))return;
+   autoInstallChecking=true;
+   try{
+    bool defer=Enabled("pauseGaming");
+    // Don't enumerate processes again for update checks if gaming is explicitly allowed.
+    bool activeGame=defer&&(gameRunning||await System.Threading.Tasks.Task.Run(GameRunning));
+    if(Enabled("pauseGaming")&&!defer)activeGame=gameRunning||await System.Threading.Tasks.Task.Run(GameRunning);
+    bool immediate=Enabled("instantInstall"),idle=immediate||Idle();
+    if(!UpdatePolicy.MayInstall(Enabled("autoInstall"),immediate,idle,Enabled("pauseGaming"),activeGame)){
+     updateStatus.Text=Enabled("pauseGaming")&&activeGame?"Verified update ready · waiting for game to close.":!idle?"Verified update ready · waiting for 5 minutes of inactivity.":"Verified update ready · automatic installation off.";
+     return;
+    }
+    if(readyPath!=null&&!checkingUpdate&&!installing)installButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   }catch{updateStatus.Text="Verified update ready · automatic installation will retry.";}
+   finally{autoInstallChecking=false;}
+  };
   if(!Array.Exists(args,a=>a=="--smoke-test"))autoInstallTimer.Start();
   window.Closed+=(_,_)=>autoInstallTimer.Stop();
   if(!Array.Exists(args,a=>a=="--smoke-test")){var initialCheck=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};initialCheck.Tick+=async (_,_)=>{initialCheck.Stop();if(Enabled("autoCheck"))await CheckUpdate();};initialCheck.Start();window.Closed+=(_,_)=>initialCheck.Stop();}
@@ -1457,9 +1476,11 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   window.Closed+=(_,_)=>{if(renderAttached)CompositionTarget.Rendering-=render;};
 
   var collapseTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(350) };
-  bool shortcutPinned=false;
+  bool shortcutPinned=false,gamePreviewPinned=false;
+  var gamePreviewTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(7)};
+  gamePreviewTimer.Tick+=(_,_)=>{gamePreviewTimer.Stop();gamePreviewPinned=false;if(isExpanded&&!shortcutPinned&&!bubble.IsMouseOver){collapseTimer.Stop();collapseTimer.Start();}};
   void Expand(bool expanded) {
-   if(!expanded)shortcutPinned=false;
+   if(!expanded){shortcutPinned=false;gamePreviewPinned=false;gamePreviewTimer.Stop();}
    if(expanded&&(stabilityStage>=3||controlCenter!=null))return;
    if(isExpanded==expanded) return;
    isExpanded=expanded;if(!expanded){ResizeSettingsWindow(false);bubble.Background=Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;}
@@ -1483,6 +1504,27 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    }
   }
   collapseForCenter=()=>Expand(false);
+  var autoGamePreview=new CheckBox{Content="Show Gaming panel when a new game is detected",Foreground=Brushes.White,IsChecked=Enabled("autoShowGaming")};
+  autoGamePreview.Click+=(_,_)=>{bool previous=Enabled("autoShowGaming");prefs["autoShowGaming"]=autoGamePreview.IsChecked==true;if(!SavePrefs()){prefs["autoShowGaming"]=previous;autoGamePreview.IsChecked=previous;}if(!Enabled("autoShowGaming")&&gamePreviewPinned){gamePreviewPinned=false;gamePreviewTimer.Stop();if(!bubble.IsMouseOver)collapseTimer.Start();}};
+  // Once per recognized running game. Never steal focus, reopen a deliberately
+  // hidden island, interrupt Settings, or repeatedly expand while alt-tabbing.
+  GameTarget? previewedGame=null;
+  var refreshFrameCapture=gameCaptureChanged;
+  gameCaptureChanged=()=>{
+   refreshFrameCapture?.Invoke();
+   var target=detectedGame;
+   if(target==null){
+    previewedGame=null;
+    if(gamePreviewPinned){gamePreviewPinned=false;gamePreviewTimer.Stop();if(!bubble.IsMouseOver)collapseTimer.Start();}
+    return;
+   }
+   if(previewedGame?.Pid==target.Pid&&previewedGame.Name==target.Name&&(previewedGame.StartTicks==0||target.StartTicks==0||previewedGame.StartTicks==target.StartTicks))return;
+   previewedGame=target;
+   if(!Enabled("autoShowGaming")||!window.IsVisible||isExpanded||controlCenter!=null||manualSafeMode||stabilityStage>=3)return;
+   Expand(true);
+   if(isExpanded){SelectTab(3);gamePreviewPinned=true;collapseTimer.Stop();gamePreviewTimer.Stop();gamePreviewTimer.Start();}
+  };
+  window.Closed+=(_,_)=>gamePreviewTimer.Stop();
   var stabilityClock=System.Diagnostics.Stopwatch.StartNew();double lastHeartbeat=stabilityClock.Elapsed.TotalMilliseconds;int badHeartbeats=0,healthyHeartbeats=0;
   var stabilityTimer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal){Interval=TimeSpan.FromMilliseconds(250)};
   stabilityTimer.Tick+=(_,_)=>{double now=stabilityClock.Elapsed.TotalMilliseconds;double gap=now-lastHeartbeat;lastHeartbeat=now;if(!Enabled("smartStability")||!window.IsVisible){stabilityStage=0;badHeartbeats=healthyHeartbeats=0;return;}if(gap>450&&gap<10000){badHeartbeats++;healthyHeartbeats=0;}else if(gap<=350){healthyHeartbeats++;if(healthyHeartbeats%4==0)badHeartbeats=Math.Max(0,badHeartbeats-1);}else{healthyHeartbeats=0;}if(badHeartbeats>=3){stabilityStage=Math.Min(3,stabilityStage+1);badHeartbeats=0;healthyHeartbeats=0;if(stabilityStage==3&&!seeking&&!volume.IsMouseCaptureWithin)Expand(false);}if(stabilityStage==3&&isExpanded&&!seeking&&!volume.IsMouseCaptureWithin)Expand(false);if(healthyHeartbeats>=80){stabilityStage=Math.Max(0,stabilityStage-1);healthyHeartbeats=0;}stabilityStatus.Text=stabilityStage switch{1=>"Stability: reduced rendering",2=>"Stability: effects suspended",3=>"Stability: compact safe mode",_=>"Stability: normal"};};
@@ -1494,7 +1536,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   bool pasteMenuOpen=false;
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuOpeningEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=true;collapseTimer.Stop();}),true);
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuClosingEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=false;collapseTimer.Stop();collapseTimer.Start();}),true);
-  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen||shortcutPinned)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
+  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen||shortcutPinned||gamePreviewPinned)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
   window.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape&&isExpanded){shortcutPinned=false;System.Windows.Input.Keyboard.ClearFocus();Expand(false);e.Handled=true;}};
   bubble.MouseEnter+=(_,_)=> { collapseTimer.Stop(); Expand(true); };
   bubble.MouseLeave+=(_,_)=> { collapseTimer.Stop(); collapseTimer.Start(); };
@@ -1555,7 +1597,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   automation.Children.Add(GroupCard("Current activity",null,stabilityStatus));
   automation.Children.Add(GroupCard("Automatic adjustments","Eclipse reduces background work when the system needs resources.",FindOption(automationOld,"gamingReduction"),FindOption(automationOld,"batterySaver"),FindOption(automationOld,"smartStability")));
 
-  automation.Children.Add(GroupCard("Game profiles","Automatic reduction is enabled by default. Customize the detected game locally.",gamePreferenceStatus,gamePreference,shortcutToggle,shortcutStatus));
+  automation.Children.Add(GroupCard("Game profiles","Automatic reduction is enabled by default. Customize the detected game locally.",gamePreferenceStatus,gamePreference,autoGamePreview,shortcutToggle,shortcutStatus));
   var intelOld=TakePage(intelligence);
   intelligence.Children.Add(GroupCard("PC analysis","Runs locally. No information is uploaded.",advice,analyze));
   var helpActions=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(System.Linq.Enumerable.OfType<Button>(intelOld),b=>b!=analyze));
@@ -1590,7 +1632,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
 
   var updateOld=TakePage(updateSection);
   updateSection.Children.Add(GroupCard("Installed release",null,FindText(updateOld,"Installed version"),updateStatus,updateProgress,Actions(updateButton,downloadButton,installButton)));
-  updateSection.Children.Add(GroupCard("Automatic updates","Signed updates preserve your permanent installation and preferences.",options));
+  updateSection.Children.Add(GroupCard("Automatic updates","Allow gaming updates by leaving defer off. Turn immediate installation on to install without waiting for inactivity.",options));
   updateSection.Children.Add(CopyText("Created & developed by Lolo"));
 
   // Recovery: three everyday cards. Sensitive setup and testing are collapsed by default.

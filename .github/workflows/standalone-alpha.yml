@@ -93,7 +93,7 @@ jobs:
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Spotify audio test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Spotify audio test failed, exit $($p.ExitCode)" }
-      - name: Test automatic game selection and saved profile policy
+      - name: Test multi-launcher game selection, saved profiles and update preference matrix
         shell: pwsh
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'eclipse-game-profiles-test.txt'
@@ -176,13 +176,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.38 Spotify reconnect and bridge recovery'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.39 gaming update policy and launcher detection'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.38'
+      BETA_VERSION: '6.1.8.39'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -218,5 +218,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Spotify automatically retries the local bridge when Eclipse restarts, prefers a live direct connection, and falls back to the authorized official Spotify connection when needed. Recovers rejected access tokens, respects Spotify rate limits, and avoids displaying an unverified zero volume. The optional Windows mixer preference is unchanged. Preserves automatic diagnostics, signed updates, licensing, saved preferences and the permanent installation. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Gaming update preference now controls both update checks and automatic installation. Immediate installation plus defer off allows verified updates during gameplay; idle-only and existing saved preferences remain respected. Expanded detection covers visible Steam games on secondary drives, Epic and GOG installation metadata, common Xbox, EA, Ubisoft, Battle.net, Rockstar, Riot and other game library folders. Local game titles are shown in Gaming, and a configurable one-time preview opens without stealing focus. No process injection or game termination. Existing Spotify recovery, signed manifests, permanent installation, license policy and diagnostics are preserved. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
