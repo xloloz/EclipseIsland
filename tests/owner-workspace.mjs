@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import worker from '../owner/eclipse-owner.mjs';
+const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+const jwk={...await crypto.subtle.exportKey('jwk',keys.publicKey),kid:'test'};
+const enc=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
+async function token(email='owner@example.test',aud='aud'){
+ const s=enc({alg:'RS256',kid:'test'})+'.'+enc({iss:'https://access.example.test',aud:[aud],exp:Math.floor(Date.now()/1000)+1800,email});
+ return s+'.'+Buffer.from(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keys.privateKey,Buffer.from(s))).toString('base64url');
+}
+const good=await token(),wrong=await token('other@example.test'),wrongAud=await token('owner@example.test','wrong');
+let privateRepo=true,githubCalls=0,dbCalls=0,historyInstalled=true,lastWrite;
+const issue={number:42,title:'Eclipse beta performance '+'A'.repeat(64),body:'Version: 6.1.8.44\n\n<script>alert(1)</script>',created_at:'2026-12-27T12:00:00Z',state:'open'};
+globalThis.fetch=async(url,opts)=>{
+ if(url==='https://access.example.test/cdn-cgi/access/certs')return Response.json({keys:[jwk]});
+ githubCalls++;assert.equal(opts.headers.Authorization,'Bearer test-secret');
+ if(url==='https://api.github.com/repos/xloloz/EclipseDiagnostics')return Response.json({private:privateRepo,full_name:'xloloz/EclipseDiagnostics'});
+ if(url.includes('/issues?'))return Response.json([issue,{...issue,number:43,title:'Other issue'},{...issue,number:44,pull_request:{}}],{headers:{Link:'<https://example.test>; rel="next"'}});
+ if(url.endsWith('/issues/42'))return Response.json(issue);
+ if(url.endsWith('/issues/43'))return Response.json({...issue,title:'Unrelated issue'});
+ throw Error('Unexpected URL');
+};
+const row={id:'test-id',username:'tester',expires_at:Math.floor(Date.now()/1000)+1000,revoked:0,bound:1,generation:0,first_observed_at:1,last_verified_at:2};
+const DB={prepare(sql){dbCalls++;let args=[];const query={bind(...a){args=a;return query;},async first(){if(sql.includes('AS total'))return {total:1,active:1,expired:0,revoked:0,linked:1};assert.ok(sql.includes('COUNT(*) AS n'));return {n:1};},async all(){if(sql.includes('owner_tester_activity')&&!historyInstalled)throw Error('D1_ERROR: no such table: owner_tester_activity');if(sql.includes('owner_license_events')){if(!historyInstalled)throw Error('no such table: owner_license_events');return {results:[{event_type:'created',occurred_at:1,generation:0}]};}return {results:[row]};},async run(){lastWrite={sql,args};return {meta:{changes:1}};}};return query;}};
+const env={ACCESS_AUD:'aud',ACCESS_TEAM_DOMAIN:'access.example.test',OWNER_EMAIL:'owner@example.test',REPORT_REPO:'xloloz/EclipseDiagnostics',REPORT_READ_TOKEN:'test-secret',DB};
+const origin='https://owner.example.test';
+const req=(path,jwt=good,opts={},e=env)=>worker.fetch(new Request(origin+path,{...opts,headers:{...(jwt?{'Cf-Access-Jwt-Assertion':jwt}:{}),...opts.headers}}),e);
+for(const jwt of [null,wrong,wrongAud,good.slice(0,-3)+'abc'])assert.equal((await req('/api/testers',jwt)).status,403);
+assert.equal(dbCalls,0);assert.equal(githubCalls,0);
+const page=await req('/');assert.equal(page.status,200);assert.equal(page.headers.get('Cache-Control'),'no-store');const html=await page.text();new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);assert.ok(html.includes('Beta testers'));assert.ok(!html.includes('test-secret'));
+let r=await req('/api/testers?q=test&status=active&device=linked');let d=await r.json();assert.equal(d.historyConfigured,true);assert.equal(d.rows[0].bound,1);
+historyInstalled=false;d=await (await req('/api/testers')).json();assert.equal(d.historyConfigured,false);assert.equal((await (await req('/api/history?id=test-id')).json()).configured,false);
+historyInstalled=true;assert.equal((await (await req('/api/history?id=test-id')).json()).rows[0].event_type,'created');
+const post={method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({action:'create',username:'beta-test',days:30})};
+assert.equal((await req('/api/licenses',good,{...post,headers:{...post.headers,Origin:'https://invalid.test'}})).status,403);
+r=await req('/api/licenses',good,post);assert.equal(r.status,201);d=await r.json();assert.match(d.license,/^[0-9a-f]{64}$/);assert.notEqual(lastWrite.args[1],d.license);assert.match(lastWrite.args[1],/^[0-9a-f]{64}$/);
+r=await req('/api/licenses',good,{...post,body:JSON.stringify({action:'reset',id:'test-id'})});assert.equal(r.status,200);assert.match(lastWrite.sql,/generation=generation\+1/);
+assert.equal((await (await req('/api/reports',good,{}, {...env,REPORT_READ_TOKEN:undefined})).json()).configured,false);
+d=await (await req('/api/reports')).json();assert.equal(d.rows.length,1);assert.equal(d.rows[0].version,'6.1.8.44');assert.ok(d.hasMore);assert.ok(!JSON.stringify(d).includes('script'));assert.ok(!JSON.stringify(d).includes('test-secret'));
+d=await (await req('/api/reports/42')).json();assert.equal(d.body,issue.body);assert.equal((await req('/api/reports/43')).status,404);privateRepo=false;assert.equal((await req('/api/reports')).status,503);
+console.log('Owner workspace: authentication, origin check, license mutation, history fallback, private report filtering and UI syntax passed.');
