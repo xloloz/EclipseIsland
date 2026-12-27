@@ -48,13 +48,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.16 paste menu fix'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.17 telemetry discovery'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.16'
+      BETA_VERSION: '6.1.8.17'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
