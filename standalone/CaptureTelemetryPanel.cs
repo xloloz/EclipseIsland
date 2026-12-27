@@ -25,6 +25,10 @@ internal sealed class CaptureTelemetryPanel : StackPanel
     private long lastPresentLength = -1, lastTempLength = -1;
     private DateTime presentChangedAt, tempChangedAt;
     private bool busy;
+    private readonly TextBlock nativeSensors;
+    private readonly CheckBox nativeEnabled;
+    private DateTime nextNative;
+    private readonly StackPanel advanced = new();
     private bool autoConnect = true;
     private DateTime nextDiscovery;
     private bool autoGame = true;
@@ -46,30 +50,33 @@ internal sealed class CaptureTelemetryPanel : StackPanel
         this.gaming = gaming;
         Children.Add(new TextBlock { Text = "Optional live game & CPU sensors", Foreground = Brushes.White,
             FontWeight = FontWeights.SemiBold, FontSize = 16, Margin = new Thickness(0, 10, 0, 4) });
-        Children.Add(Note("Automatically find recent compatible CSV logs in Documents, Downloads and the Eclipse capture folder. Capture tools must already be logging. No readings are uploaded."));
+        nativeSensors=Reading();nativeSensors.Text="Hardware sensors: enable to read local temperatures";Children.Add(nativeSensors);
+        nativeEnabled=new CheckBox{Content="Enable integrated hardware sensors",Foreground=Brushes.White,IsChecked=false};Children.Add(nativeEnabled);
+        var advancedToggle=new Expander{Header="Advanced external capture / FPS",Foreground=Brushes.Silver,Content=advanced,IsExpanded=false};Children.Add(advancedToggle);
+        advanced.Children.Add(Note("Automatically find recent compatible CSV logs in Documents, Downloads and the Eclipse capture folder. Capture tools must already be logging. No readings are uploaded."));
         presentSource = Note("PresentMon: not connected");
-        Children.Add(presentSource);
-        var automatic = new CheckBox { Content="Automatically connect local capture logs", IsChecked=true, Foreground=Brushes.White }; Children.Add(automatic);
+        advanced.Children.Add(presentSource);
+        var automatic = new CheckBox { Content="Automatically connect local capture logs", IsChecked=true, Foreground=Brushes.White }; advanced.Children.Add(automatic);
         automatic.Checked+=(_,_)=>{autoConnect=true;nextDiscovery=DateTime.MinValue;}; automatic.Unchecked+=(_,_)=>autoConnect=false;
         var pickPresent = ActionButton("Connect PresentMon CSV");
-        Children.Add(pickPresent);
-        Children.Add(Note("Exact game executable name (including .exe)"));
+        advanced.Children.Add(pickPresent);
+        advanced.Children.Add(Note("Exact game executable name (including .exe)"));
         gameName = new TextBox { MaxLength = 120, Foreground = Brushes.White,
             Background = new SolidColorBrush(Color.FromRgb(35,35,42)), Margin = new Thickness(0,2,0,4) };
-        Children.Add(gameName);
-        fps = Reading(); fps.Text = "Presented FPS / frame time unavailable";Children.Add(fps);
-        graphScale=Note("Frame interval graph: no data");Children.Add(graphScale);
+        advanced.Children.Add(gameName);
+        fps = Reading(); fps.Text = "Presented FPS / frame time unavailable";advanced.Children.Add(fps);
+        graphScale=Note("Frame interval graph: no data");advanced.Children.Add(graphScale);
         var canvas=new Canvas{Width=300,Height=62,ClipToBounds=true,Background=new SolidColorBrush(Color.FromRgb(26,28,36))};
         frameTrace=new Polyline{Stroke=new SolidColorBrush(Color.FromRgb(116,183,255)),StrokeThickness=1.7};
-        canvas.Children.Add(frameTrace);Children.Add(new Viewbox{Child=canvas,Height=62,Stretch=Stretch.Fill});
-        var detectGame = new CheckBox { Content="Automatically select a captured game (when unambiguous)", IsChecked=true, Foreground=Brushes.White }; Children.Add(detectGame); detectGame.Checked+=(_,_)=>autoGame=true;detectGame.Unchecked+=(_,_)=>autoGame=false;
+        canvas.Children.Add(frameTrace);advanced.Children.Add(new Viewbox{Child=canvas,Height=62,Stretch=Stretch.Fill});
+        var detectGame = new CheckBox { Content="Automatically select a captured game (when unambiguous)", IsChecked=true, Foreground=Brushes.White }; advanced.Children.Add(detectGame); detectGame.Checked+=(_,_)=>autoGame=true;detectGame.Unchecked+=(_,_)=>autoGame=false;
         gameName.TextChanged+=(_,_)=>{lastFrameSignature=null;fps.Text="Waiting for matching frame samples…";ClearGraph();};
-        tempSource = Note("CPU temperature log: not connected");Children.Add(tempSource);
-        var pickTemp = ActionButton("Connect HWiNFO CSV");Children.Add(pickTemp);
-        tempColumns = new ComboBox { Margin = new Thickness(0,4,0,4) };Children.Add(tempColumns);
-        Children.Add(Note("Select the CPU temperature sensor (for Ryzen, typically CPU Tctl/Tdie)."));
-        temperature = Reading(); temperature.Text = "CPU temperature unavailable";Children.Add(temperature);
-        var disconnect = ActionButton("Disconnect capture logs");Children.Add(disconnect);
+        tempSource = Note("CPU temperature log: not connected");advanced.Children.Add(tempSource);
+        var pickTemp = ActionButton("Connect HWiNFO CSV");advanced.Children.Add(pickTemp);
+        tempColumns = new ComboBox { Margin = new Thickness(0,4,0,4) };advanced.Children.Add(tempColumns);
+        advanced.Children.Add(Note("Select the CPU temperature sensor (for Ryzen, typically CPU Tctl/Tdie)."));
+        temperature = Reading(); temperature.Text = "CPU temperature unavailable";advanced.Children.Add(temperature);
+        var disconnect = ActionButton("Disconnect capture logs");advanced.Children.Add(disconnect);
         timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         timer.Tick += async (_,_) => await Refresh();
         IsVisibleChanged += async (_,_) => { if (IsVisible) { timer.Start(); await Refresh(); } else { timer.Stop(); } };
@@ -85,6 +92,25 @@ internal sealed class CaptureTelemetryPanel : StackPanel
         disconnect.Click += (_,_) => { automatic.IsChecked=false; presentPath=tempPath=null;tempColumn=-1;chosenColumn=null;tempColumns.Items.Clear();
             presentSource.Text="PresentMon: not connected";tempSource.Text="CPU temperature log: not connected";
             fps.Text="Presented FPS / frame time unavailable";temperature.Text="CPU temperature unavailable";lastFrameSignature=null;ClearGraph(); };
+    }
+    private static string ReadNativeSensors()
+    {
+        var computer=new LibreHardwareMonitor.Hardware.Computer{IsCpuEnabled=true,IsGpuEnabled=true};
+        try
+        {
+            computer.Open();
+            var readings=new System.Collections.Generic.List<string>();
+            foreach(var hardware in computer.Hardware)
+            {
+                hardware.Update();
+                foreach(var sensor in hardware.Sensors)
+                    if(sensor.SensorType==LibreHardwareMonitor.Hardware.SensorType.Temperature && sensor.Value is float v && float.IsFinite(v))
+                        readings.Add($"{hardware.Name} · {sensor.Name}: {v:0.0} °C");
+            }
+            return readings.Count==0?"No supported temperature sensors available.":string.Join("\n",readings.Take(12));
+        }
+        catch{return "Integrated sensors unavailable on this PC.";}
+        finally{try{computer.Close();}catch{}}
     }
     private static string? TryChooseGame(CaptureTelemetry.Capture capture)
     {
@@ -149,6 +175,13 @@ internal sealed class CaptureTelemetryPanel : StackPanel
         busy=true;
         try
         {
+            if(nativeEnabled.IsChecked==true && DateTime.UtcNow>=nextNative)
+            {
+                nextNative=DateTime.UtcNow.AddSeconds(30);
+                nativeSensors.Text=await Task.Run(ReadNativeSensors);
+            }
+            else if(nativeEnabled.IsChecked!=true)nativeSensors.Text="Integrated hardware sensors disabled";
+            if(!advanced.IsVisible)return;
             if(autoConnect && DateTime.UtcNow>=nextDiscovery && (presentPath==null||tempPath==null))
             {
                 nextDiscovery=DateTime.UtcNow.AddSeconds(20);
