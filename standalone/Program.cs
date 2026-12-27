@@ -34,12 +34,32 @@ internal static class Program {
    catch{System.IO.File.Replace(backup,target,null,true);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false});}
   }catch(Exception ex){System.Windows.MessageBox.Show("Eclipse update could not be installed: "+ex.Message);}
  }
+ static bool OfflineLicense=false;
+ static long OfflineExpires=0;
+ static void ValidateOffline(string json,string publicKey){
+  using var doc=System.Text.Json.JsonDocument.Parse(json);
+  var bytes=Convert.FromBase64String(doc.RootElement.GetProperty("payload").GetString()!);
+  var sig=Convert.FromBase64String(doc.RootElement.GetProperty("signature").GetString()!);
+  using var rsa=System.Security.Cryptography.RSA.Create();
+  rsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String("MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqGx82VaH0/x0IF3j0r+bR7fQv0EH2x08O6ZYCjq16UaxHAgu3n+if8Vny5IuBtFow6KM8tK4vSqFfmfaO7i01Y6PIOGbdMOGEUcrNUeIAN+3nqvOv6MDHlFRFEafN1aQwNY7EeuTQMVkOBN386agnhL+v/dujfVxx+7KpJB78qAv19Vl9ikOL4IifSv9EM41Bs+AfrlysNE029eOL+ePdhGHT9QOAigRKjI9dLM3KWeBpO64leFzlT9N7OS9ncLD59ea7teRNLd2DF9FBKgpX2jKQxzbqI58wu+45BwnGWW2RJMtLZI+C2PslQISufgoLMMjpxqCP971wtf8nMCJVXTFvp+lZRsFmt2kGUy2woe7AAjHja3f6Wm5KNj1fNyQINTU5umH8IF3GvZxNvKklg6iuipTjMSknqMnAI6zQcqrPJVWY+dd3CJiYXeWxStfjH/78H44XjUglmj+I9AnlDjohc/HV655GTrP3U6RF++Fpahhdxa5IiLYzUtGGyrVAgMBAAE="),out _);
+  if(!rsa.VerifyData(bytes,sig,System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.RSASignaturePadding.Pkcs1))throw new InvalidOperationException("Invalid offline signature");
+  using var payload=System.Text.Json.JsonDocument.Parse(bytes);var p=payload.RootElement;
+  var device=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(publicKey))).ToLowerInvariant();
+  long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),issued=p.GetProperty("issuedAt").GetInt64(),expires=p.GetProperty("expiresAt").GetInt64();
+  if(p.GetProperty("version").GetInt32()!=1||p.GetProperty("audience").GetString()!="EclipseIsland"||p.GetProperty("device").GetString()!=device||issued>now||expires<=now||expires-issued>86400)throw new InvalidOperationException("Offline authorization expired or invalid");
+  var nonce=System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+  using var deviceRsa=System.Security.Cryptography.RSA.Create();deviceRsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKey),out _);
+  if(!deviceRsa.VerifyData(nonce,DeviceIdentity.SignChallenge(nonce),System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.RSASignaturePadding.Pkcs1))throw new InvalidOperationException("Device proof failed");
+  OfflineExpires=expires;
+ }
  static async System.Threading.Tasks.Task VerifyDeviceLicense(string licensePath,string entered=""){
     var scope=System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1");
     string license=entered;
     if(string.IsNullOrEmpty(license)){if(!System.IO.File.Exists(licensePath)){throw new InvalidOperationException("Enter your individual beta license.");}var clear=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(licensePath),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);try{license=System.Text.Encoding.UTF8.GetString(clear);}finally{Array.Clear(clear,0,clear.Length);}}
     if(!System.Text.RegularExpressions.Regex.IsMatch(license,@"\A[a-f0-9]{64}\z")){throw new InvalidOperationException("Invalid license format.");}
     var publicKey=await System.Threading.Tasks.Task.Run(()=>Convert.ToBase64String(DeviceIdentity.ExportPublicKey()));
+    var cache=licensePath+".offline";OfflineLicense=false;
+    try{
     using var handler=new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false};
     using var client=new System.Net.Http.HttpClient(handler){Timeout=TimeSpan.FromSeconds(15)};
     const string server="https://eclipse-licensing.monzterrocks.workers.dev";
@@ -57,7 +77,15 @@ internal static class Program {
     using var result=await Post("/activate",new{id,signature});
     if(!result.RootElement.GetProperty("active").GetBoolean())throw new InvalidOperationException();
     if(!string.IsNullOrEmpty(entered)){System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(licensePath)!);var clear=System.Text.Encoding.UTF8.GetBytes(license);try{System.IO.File.WriteAllBytes(licensePath,System.Security.Cryptography.ProtectedData.Protect(clear,scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));}finally{Array.Clear(clear,0,clear.Length);}}
-
+    if(System.IO.File.Exists(cache))System.IO.File.Delete(cache);
+    if(result.RootElement.TryGetProperty("offlineAuthorization",out var auth)){
+     var json=auth.GetRawText();ValidateOffline(json,publicKey);
+     System.IO.File.WriteAllBytes(cache,System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes(json),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));
+    }
+    }catch(Exception ex) when(string.IsNullOrEmpty(entered)&&(ex is System.Threading.Tasks.TaskCanceledException||ex is System.Net.Http.HttpRequestException h&&h.StatusCode==null&&h.HttpRequestError is System.Net.Http.HttpRequestError.NameResolutionError or System.Net.Http.HttpRequestError.ConnectionError)){
+     var bytes=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(cache),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);
+     ValidateOffline(System.Text.Encoding.UTF8.GetString(bytes),publicKey);OfflineLicense=true;
+    }catch{try{System.IO.File.Delete(cache);}catch{}throw;}
  }
  static bool RequireLicense(string[] args){
   var path=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","license-v1.dat");
@@ -456,7 +484,7 @@ internal static class Program {
   scanSecurity.Click+=async (_,_)=>{scanSecurity.IsEnabled=false;try{firewallStatus.Text=await System.Threading.Tasks.Task.Run(()=>{object? policy=null;try{var type=Type.GetTypeFromProgID("HNetCfg.FwPolicy2");if(type==null)return "Firewall provider unavailable.";policy=Activator.CreateInstance(type);if(policy==null)return "Firewall provider unavailable.";dynamic fw=policy;var result=new System.Text.StringBuilder();foreach(var profileInfo in new[]{(1,"Domain"),(2,"Private"),(4,"Public")}){bool enabled=fw.FirewallEnabled[profileInfo.Item1];result.AppendLine(profileInfo.Item2+": "+(enabled?"Enabled":"Disabled"));}return result.ToString();}finally{if(policy!=null&&System.Runtime.InteropServices.Marshal.IsComObject(policy))System.Runtime.InteropServices.Marshal.FinalReleaseComObject(policy);}});}catch{firewallStatus.Text="Firewall status unavailable. Check Windows Security.";}finally{scanSecurity.IsEnabled=true;}};
   foreach(var item in new[]{("Open Windows Security","windowsdefender:"),("Open firewall settings","ms-settings:windowsdefender")}){var launchSecurity=new Button{Content=item.Item1,Width=180,Margin=new Thickness(0,4,0,4)};Round(launchSecurity);security.Children.Add(launchSecurity);launchSecurity.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.Item2){UseShellExecute=true});}catch{firewallStatus.Text="Could not open Windows settings.";}};}
   security.Children.Add(new TextBlock{Text="Device licensing · required",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
-  var deviceStatus=new TextBlock{Text="License verified at startup.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(deviceStatus);
+  var deviceStatus=new TextBlock{Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified at startup.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(deviceStatus);
   var deviceCheck=new Button{Content="Initialize secure device identity",Width=260,Margin=new Thickness(0,4,0,4)};Round(deviceCheck);security.Children.Add(deviceCheck);
   var identityStatus=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(identityStatus);
   deviceCheck.Click+=async (_,_)=>{deviceCheck.IsEnabled=false;try{identityStatus.Text="Checking TPM-backed identity…";var fingerprint=await System.Threading.Tasks.Task.Run(()=>DeviceIdentity.GetFingerprint());identityStatus.Text="Device identity ready: "+fingerprint.Substring(0,16)+"…";}catch{identityStatus.Text="TPM-backed identity unavailable.";}finally{deviceCheck.IsEnabled=true;}};
@@ -470,7 +498,7 @@ internal static class Program {
    if(licenseBusy)return;licenseBusy=true;activateLicense.IsEnabled=false;deviceStatus.Text="Verifying license…";
    try{
     await VerifyDeviceLicense(licensePath,entered);
-    deviceStatus.Text="License verified online. Device signature accepted. License enforcement is active.\nLast verified: "+DateTime.Now.ToString("g");
+    deviceStatus.Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified online. Device signature accepted. License enforcement is active.\nLast verified: "+DateTime.Now.ToString("g");
    }catch(System.Net.Http.HttpRequestException ex){deviceStatus.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected: check expiration, revocation or device binding.":"License service unavailable or request rejected. Verification not confirmed.";}
    catch{deviceStatus.Text="License verification failed. Check TPM availability and try again.";}
    finally{licenseBusy=false;activateLicense.IsEnabled=true;}
@@ -478,8 +506,9 @@ internal static class Program {
   activateLicense.Click+=async (_,_)=>{var entered=licenseInput.Password.Trim();licenseInput.Clear();await VerifyLicense(entered);};
   if(!Array.Exists(args,a=>a=="--smoke-test")){
    var licenseTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};
-   licenseTimer.Tick+=async (_,_)=>{if(licenseBusy)return;licenseBusy=true;try{await VerifyDeviceLicense(licensePath);deviceStatus.Text="License verified online. Last verified: "+DateTime.Now.ToString("g");}catch{app.Shutdown();}finally{licenseBusy=false;}};
-   window.Loaded+=(_,_)=>licenseTimer.Start();
+   licenseTimer.Tick+=async (_,_)=>{if(licenseBusy)return;licenseBusy=true;try{await VerifyDeviceLicense(licensePath);deviceStatus.Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified online. Last verified: "+DateTime.Now.ToString("g");}catch{app.Shutdown();}finally{licenseBusy=false;}};
+   var expiryTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};expiryTimer.Tick+=(_,_)=>{if(OfflineLicense&&DateTimeOffset.UtcNow.ToUnixTimeSeconds()>=OfflineExpires)app.Shutdown();};
+   window.Loaded+=(_,_)=>{licenseTimer.Start();expiryTimer.Start();};window.Closed+=(_,_)=>expiryTimer.Stop();
    window.Closed+=(_,_)=>licenseTimer.Stop();
   }
   security.Children.Add(new TextBlock{Text="Owner Control Center · secure web administration",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
