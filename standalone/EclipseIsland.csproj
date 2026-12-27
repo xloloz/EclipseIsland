@@ -6,10 +6,11 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>EclipseIsland</AssemblyName>
     <Nullable>enable</Nullable>
-    <Version>6.1.8.40</Version>
+    <Version>6.1.8.41</Version>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup><EmbeddedResource Include="spicetify/eclipse-volume.js" LogicalName="Eclipse.SpotifyBridge.js" /></ItemGroup>
+  <ItemGroup><PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" /></ItemGroup>
   <ItemGroup><PackageReference Include="NAudio" Version="2.2.1" /></ItemGroup>
   <ItemGroup Condition="Exists('UpdatePublicKey.xml')"><EmbeddedResource Include="UpdatePublicKey.xml" LogicalName="Eclipse.UpdatePublicKey.xml" /></ItemGroup>
   <ItemGroup><PackageReference Include="SkiaSharp.Views.WPF" Version="3.119.1" /></ItemGroup>

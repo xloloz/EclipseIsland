@@ -169,6 +169,12 @@ jobs:
           $p = Start-Process $exe -ArgumentList '--smoke-test' -WorkingDirectory $isolated -PassThru
           if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Isolated EXE smoke test timed out' }
           if ($p.ExitCode -ne 0) { throw "Isolated EXE failed, exit $($p.ExitCode)" }
+          $ownerTest = Join-Path $env:RUNNER_TEMP 'eclipse-owner-isolated-test.txt'
+          $p = Start-Process $exe -ArgumentList @('--owner-navigation-test', ('"{0}"' -f $ownerTest)) -WorkingDirectory $isolated -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Isolated owner loader test timed out' }
+          if (Test-Path $ownerTest) { Get-Content $ownerTest }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $ownerTest)) { throw "Isolated owner loader test failed, exit $($p.ExitCode)" }
+
           $report = Join-Path $env:RUNNER_TEMP 'eclipse-permanent-installer-test.txt'
           Remove-Item $report -ErrorAction SilentlyContinue
           $p = Start-Process $exe -ArgumentList @('--permanent-installer-test', ('"{0}"' -f $report)) -WorkingDirectory $isolated -PassThru
@@ -184,13 +190,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.40 authenticated owner navigation'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.41 embedded owner center'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.40'
+      BETA_VERSION: '6.1.8.41'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -226,5 +232,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Owner-only Control Center navigation appears after successful online verification of the explicitly configured owner license ID. Opens the existing Cloudflare Access-protected Owner Center; regular users, offline authorization, expired or unverified licenses do not expose the tab. No admin secrets are embedded. Requires the updated licensing Worker and OWNER_LICENSE_ID binding. Existing gaming detection, update preferences, Spotify controls, signed manifests, permanent installation and diagnostics remain unchanged. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "The verified Owner tab now displays the existing Cloudflare Access-protected license dashboard directly in the full Control Center using a lazy, app-private Microsoft Edge WebView2 view. The view is disposed when closed or deselected, and regular or unverified users cannot open it. Sign-in remains protected; external-browser fallback is available if the runtime or sign-in provider does not support embedding. Existing Cloudflare bindings, signed updates, monitoring, Spotify and consented diagnostics are unchanged. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
