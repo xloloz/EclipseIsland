@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
 using GameTarget = GameProfilesEngine.Target;
+using RecoveryModule = ModuleRecovery.Module;
 internal static class Program {
  [System.Runtime.InteropServices.DllImport("user32.dll")]
  static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
@@ -166,6 +167,7 @@ internal static class Program {
  }
  [STAThread] static void Main(string[] args) {
   if(args.Length>0&&args[0]=="--cpu-sensor-helper"){Environment.ExitCode=args.Length==3?SensorAccessSession.Worker(args[1],args[2]):2;return;}
+  if(args.Length==2&&args[0]=="--smart-recovery-test"){try{System.IO.File.WriteAllText(args[1],SettingsRecoveryStore.SelfTest()+"\n"+ModuleRecovery.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--game-profiles-test"){try{System.IO.File.WriteAllText(args[1],GameProfilesEngine.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--spotify-audio-test"){try{System.IO.File.WriteAllText(args[1],SpotifyAudioEngine.SelfTest()+"\n"+SpotifyBridge.SelfTest()+"\n"+SpotifyConnectVolume.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--readiness-test"){try{System.IO.File.WriteAllText(args[1],StartupReadiness.SelfTest()+"\n"+PermanentUpdateTarget.SelfTest()+"\n"+SensorAccessSession.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -174,13 +176,14 @@ internal static class Program {
   if(args.Length==2&&args[0]=="--gaming-layout-test"){try{System.IO.File.WriteAllText(args[1],GamingDashboard.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--frame-capture-test"){System.IO.File.WriteAllText(args[1],NativeFrameCapture.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--component-sensor-test"){System.IO.File.WriteAllText(args[1],ComponentSensorEngine.IntegrationTest());return;}
-  if(args.Length==2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
+  if(args.Length>=2&&args[0]=="--recovered"&&int.TryParse(args[1],out int previousPid)){try{using var previous=System.Diagnostics.Process.GetProcessById(previousPid);if(!previous.WaitForExit(15000))return;}catch(ArgumentException){}}
   if(Array.Exists(args,a=>a=="--smoke-test")){SystemTelemetry.SelfTest();CaptureTelemetry.SelfTest();ComponentSensorEngine.SelfTest();NativeFrameCapture.SelfTest();var sensorFirst=EclipseSensorEngine.Read();System.Threading.Thread.Sleep(1200);var second=EclipseSensorEngine.Read();if(sensorFirst.FreeRamGb is not double free||free<=0||second.RamPercent is not double ram||ram<0||ram>100||second.CpuPercent is not double cpu||cpu<0||cpu>100)throw new InvalidOperationException("Native sensor smoke test failed");return;}
   using var mutex = new System.Threading.Mutex(true, "Local\\EclipseIslandStandaloneAlpha", out bool first);
   if (!first) return;
   int startupDelay=10;try{using var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\EclipseIsland");startupDelay=Math.Clamp((int)(k?.GetValue("StartupDelay")??10),0,60);}catch{}
   if(Array.Exists(args,a=>a=="--startup"))System.Threading.Thread.Sleep(startupDelay*1000);
   var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+  var moduleRecovery=new ModuleRecovery();bool autoModuleRecovery=true;
   var darkResources=(ResourceDictionary)System.Windows.Markup.XamlReader.Parse("""
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
  <Style TargetType="{x:Type ScrollBar}">
@@ -284,11 +287,11 @@ internal static class Program {
   }
   var metadataTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
   bool metadataBusy=false;
-  metadataTimer.Tick+=async (_,_)=>{if(metadataBusy||!window.IsVisible)return;metadataBusy=true;try{
+  metadataTimer.Tick+=async (_,_)=>{if(metadataBusy||!window.IsVisible||!moduleRecovery.Begin(RecoveryModule.Media,autoModuleRecovery))return;metadataBusy=true;try{
    mediaManager??=await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
    var session=System.Linq.Enumerable.FirstOrDefault(mediaManager.GetSessions(),s=>s.SourceAppUserModelId.Contains("Spotify",StringComparison.OrdinalIgnoreCase));
    nativeSession=session;
-   if(session==null){nativeTitle=nativeArtist=nativeKey="";nativeArt=null;nativeCanSeek=nativePlaying=false;nativePosition=nativeDuration=0;if(!bridge.HasPlayback){art.Source=compactArt.Source=null;RenderNativeMedia();}return;}
+   if(session==null){nativeTitle=nativeArtist=nativeKey="";nativeArt=null;nativeCanSeek=nativePlaying=false;nativePosition=nativeDuration=0;if(!bridge.HasPlayback){art.Source=compactArt.Source=null;RenderNativeMedia();}moduleRecovery.Success(RecoveryModule.Media,"Waiting for Spotify");return;}
    var playback=session.GetPlaybackInfo();var times=session.GetTimelineProperties();
    nativePlaying=playback.PlaybackStatus==Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
    nativeCanSeek=playback.Controls.IsPlaybackPositionEnabled;
@@ -300,7 +303,8 @@ internal static class Program {
    var key=nativeTitle+"|"+nativeArtist+"|"+props.AlbumTitle;
    if(key!=nativeKey){nativeKey=key;nativeArt=null;if(props.Thumbnail!=null){using var stream=await props.Thumbnail.OpenReadAsync();using var input=System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(stream);var bmp=new System.Windows.Media.Imaging.BitmapImage();bmp.BeginInit();bmp.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;bmp.DecodePixelWidth=96;bmp.StreamSource=input;bmp.EndInit();bmp.Freeze();nativeArt=bmp;}}
    if(nativeArt!=null&&art.Source!=nativeArt){art.Source=compactArt.Source=nativeArt;try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(nativeArt,new ScaleTransform(1.0/nativeArt.PixelWidth,1.0/nativeArt.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}
-  }catch{nativeSession=null;nativeCanSeek=nativePlaying=false;nativePosition=nativeDuration=0;nativeTitle=nativeArtist="";}finally{metadataBusy=false;}};
+   moduleRecovery.Success(RecoveryModule.Media,"Media session read");
+  }catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Media,ex);if(autoModuleRecovery){mediaManager=null;nativeKey="";nativeArt=null;}nativeSession=null;nativeCanSeek=nativePlaying=false;nativePosition=nativeDuration=0;nativeTitle=nativeArtist="";}finally{metadataBusy=false;moduleRecovery.End(RecoveryModule.Media);}};
   metadataTimer.Start();
   window.Closed+=(_,_)=>metadataTimer.Stop();
   void Round(Button b,bool primary=false){
@@ -401,7 +405,11 @@ internal static class Program {
   double level=0,targetLevel=0;
   bool polling=false;
   audioTimer.Tick+=async (_,_)=>{if(polling||!window.IsVisible)return;polling=true;try{
-   audioSnapshot=await System.Threading.Tasks.Task.Run(spotifyAudio.Read);
+   if(moduleRecovery.Begin(RecoveryModule.Audio,autoModuleRecovery)){
+    try{audioSnapshot=await System.Threading.Tasks.Task.Run(()=>spotifyAudio.Read(true));moduleRecovery.Success(RecoveryModule.Audio,audioSnapshot.Count>0?"Audio sessions read":"Waiting for local audio session");}
+    catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Audio,ex);audioSnapshot=new SpotifyAudioEngine.Snapshot(0,0,false,0);queuedVolume=null;}
+    finally{moduleRecovery.End(RecoveryModule.Audio);}
+   }
    targetLevel=audioSnapshot.Peak;bool linked=bridge.Read(out double spotifyVolume);if(linked&&bridge.HasPlayback){var t=bridge.NowPlaying;progress.IsEnabled=t.Duration>0;progress.ToolTip="Seek using Spotify internal controls.";if(pendingSeek>=0&&(Math.Abs(t.Position-pendingSeek)<1500||DateTime.UtcNow>=seekUntil)){pendingSeek=-1;seekUntil=DateTime.MinValue;}string displayTitle=string.IsNullOrWhiteSpace(nativeTitle)?t.Title:nativeTitle;string displayArtist=string.IsNullOrWhiteSpace(nativeArtist)?t.Artist:nativeArtist;if(song.Text!=displayTitle)compactTitle.Text=song.Text=displayTitle;if(artist.Text!=displayArtist)artist.Text=displayArtist;if(playButton!=null&&displayedPlaying!=t.Playing){displayedPlaying=t.Playing;playButton.Content=MediaIcon(0xB3,t.Playing);}if(progress.IsVisible&&!seeking&&!progress.IsMouseCaptureWithin&&DateTime.UtcNow>=seekUntil){updatingProgress=true;progress.Maximum=Math.Max(1,t.Duration);progress.Value=Math.Clamp(t.Position,0,progress.Maximum);updatingProgress=false;}if(time.IsVisible&&!seeking&&DateTime.UtcNow>=seekUntil)time.Text=$"{TimeSpan.FromMilliseconds(Math.Max(0,t.Position)):m\\:ss}   /   {TimeSpan.FromMilliseconds(Math.Max(0,t.Duration)):m\\:ss}";if(nativeArt==null&&t.Art!=artUrl&&Uri.TryCreate(t.Art,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host=="i.scdn.co"){artUrl=t.Art;try{var bitmap=new System.Windows.Media.Imaging.BitmapImage();bitmap.BeginInit();bitmap.UriSource=uri;bitmap.DecodePixelWidth=96;bitmap.EndInit();art.Source=compactArt.Source=bitmap;void Tint(){try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(bitmap,new ScaleTransform(1.0/bitmap.PixelWidth,1.0/bitmap.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}if(bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();}catch{}}}if(!bridge.HasPlayback)RenderNativeMedia();UpdateVolumeUI();}catch(Exception ex){volumeText.Text="Audio error";volume.ToolTip=ex.Message;}finally{polling=false;}};
   audioTimer.Start();
   var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=32,Visibility=Visibility.Collapsed};
@@ -423,13 +431,17 @@ internal static class Program {
   settingsPage.Children.Add(new TextBlock{Text="Installed version: "+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version,Foreground=Brushes.Silver,FontSize=12,Margin=new Thickness(0,0,0,5)});settingsPage.Children.Add(updateStatus);settingsPage.Children.Add(updateButton);settingsPage.Children.Add(updateProgress);settingsPage.Children.Add(installButton);
   var prefPath=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EclipseIsland","settings.json");
   var installFolder=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"App");
-  bool firstLaunch=!System.IO.File.Exists(prefPath);
-  var prefs=new System.Collections.Generic.Dictionary<string,bool>();
-  try{prefs=System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string,bool>>(System.IO.File.ReadAllText(prefPath))??prefs;}catch{}
+  var settingsStore=new SettingsRecoveryStore(prefPath);
+  var settingsLoad=settingsStore.Load();
+  bool firstLaunch=settingsLoad.FirstLaunch;
+  var prefs=settingsLoad.Preferences;
   bool defaultsChanged=StartupReadiness.ApplyDefaults(prefs,firstLaunch);
   bool Enabled(string key)=>!prefs.TryGetValue(key,out bool value)||value;
-  bool SavePrefs(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);return true;}catch{updateStatus.Text="Could not save settings.";return false;}}
-  if(defaultsChanged)SavePrefs();
+  autoModuleRecovery=Enabled("smartModuleRecovery");
+  var settingsBackupStatus=new TextBlock{Text=settingsLoad.Status,Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap};
+  var settingsLoadNotice=new TextBlock{Text=settingsLoad.Status,Foreground=settingsAccent,FontSize=12,TextWrapping=TextWrapping.Wrap,Visibility=settingsLoad.Recovered?Visibility.Visible:Visibility.Collapsed};
+  bool SavePrefs(){var result=settingsStore.Save(prefs);settingsBackupStatus.Text=result.Status;if(!result.Saved)updateStatus.Text=result.Status;return result.Saved;}
+  if(defaultsChanged||settingsLoad.NeedsSave)SavePrefs();
   Action? refreshBudget=null;
   var options=new StackPanel();
   bool manualSafeMode=Array.Exists(args,a=>a=="--safe-mode");
@@ -603,7 +615,7 @@ internal static class Program {
   string GameDisplayName(GameTarget target)=>target.Name.Equals("RocketLeague",StringComparison.OrdinalIgnoreCase)?"Rocket League":target.Name;
   var gameStatus=new TextBlock{Foreground=Brushes.Silver,Text="Game detection starting…",Margin=new Thickness(0,6,0,6)};
   var gameTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
-  async System.Threading.Tasks.Task ScanGame(){if(gameScanBusy)return;gameScanBusy=true;try{var candidate=await System.Threading.Tasks.Task.Run(DetectGame);detectedGame=GameProfilesEngine.Debounce(detectedGame,candidate,ref missingGameScans);gameRunning=detectedGame!=null;gameStatus.Text=detectedGame is GameTarget game?"Game detected: "+GameDisplayName(game):"No supported game detected";refreshBudget?.Invoke();}catch{detectedGame=null;gameRunning=true;gameStatus.Text="Game detection unavailable";refreshBudget?.Invoke();}finally{gameScanBusy=false;RefreshGamePreference();gameCaptureChanged?.Invoke();}}
+  async System.Threading.Tasks.Task ScanGame(){if(gameScanBusy||!moduleRecovery.Begin(RecoveryModule.Games,autoModuleRecovery))return;gameScanBusy=true;try{var candidate=await System.Threading.Tasks.Task.Run(DetectGame);detectedGame=GameProfilesEngine.Debounce(detectedGame,candidate,ref missingGameScans);gameRunning=detectedGame!=null;gameStatus.Text=detectedGame is GameTarget game?"Game detected: "+GameDisplayName(game):"No supported game detected";moduleRecovery.Success(RecoveryModule.Games,detectedGame!=null?"Game detection active":"Waiting for a game");refreshBudget?.Invoke();}catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Games,ex);detectedGame=null;gameRunning=true;gameStatus.Text="Game detection unavailable";refreshBudget?.Invoke();}finally{gameScanBusy=false;moduleRecovery.End(RecoveryModule.Games);RefreshGamePreference();gameCaptureChanged?.Invoke();}}
   gameTimer.Tick+=async (_,_)=>await ScanGame();
   window.Loaded+=async (_,_)=>await ScanGame();
   gameTimer.Start();window.Closed+=(_,_)=>gameTimer.Stop();
@@ -696,7 +708,7 @@ internal static class Program {
   var stabilityStatus=new TextBlock{Text="Stability: normal",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};automation.Children.Add(stabilityStatus);
   var recoveryStatus=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};recovery.Children.Add(recoveryStatus);
   var exportSettings=new Button{Content="Back up preferences",Width=170,Margin=new Thickness(0,4,0,4)};Round(exportSettings);recovery.Children.Add(exportSettings);
-  exportSettings.Click+=(_,_)=>{try{var backup=prefPath+".backup";System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(backup,System.Text.Json.JsonSerializer.Serialize(prefs));recoveryStatus.Text="Preferences backed up locally.";}catch{recoveryStatus.Text="Backup failed.";}};
+  exportSettings.Click+=(_,_)=>{recoveryStatus.Text=settingsStore.Export(prefs)?"Preferences backed up locally.":"Could not back up preferences.";};
   var openSettings=new Button{Content="Open settings folder",Width=170,Margin=new Thickness(0,4,0,4)};Round(openSettings);recovery.Children.Add(openSettings);
   openSettings.Click+=(_,_)=>{try{var folder=System.IO.Path.GetDirectoryName(prefPath)!;System.IO.Directory.CreateDirectory(folder);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder){UseShellExecute=true});}catch{recoveryStatus.Text="Could not open folder.";}};
   var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(readinessSummary);generalSection.Children.Add(actions);
@@ -817,7 +829,7 @@ internal static class Program {
   reportButton.Click+=(_,_)=>{try{var history=System.IO.File.Exists(crashPath)?System.IO.File.ReadAllText(crashPath):"No recorded UI crashes.";if(history.Length>12000)history=history.Substring(history.Length-12000);var report="Eclipse diagnostic report\nVersion: "+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version+"\nWindows: "+Environment.OSVersion.Version+"\nLogical processors: "+Environment.ProcessorCount+"\nCrash history (UTC):\n"+history;var preview=new Window{Title="Review diagnostic report",Width=600,Height=420,Owner=window,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=new SolidColorBrush(Color.FromRgb(24,24,30))};var layout=new DockPanel{Margin=new Thickness(12)};var copy=new Button{Content="Copy report",Height=32,Margin=new Thickness(0,8,0,0)};DockPanel.SetDock(copy,Dock.Bottom);layout.Children.Add(copy);var body=new TextBox{Text=report,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=new SolidColorBrush(Color.FromRgb(35,35,42)),Foreground=Brushes.White};layout.Children.Add(body);copy.Click+=(_,_)=>{try{System.Windows.Clipboard.SetText(report);copy.Content="Copied — share privately with developer";}catch{copy.Content="Clipboard unavailable";}};preview.Content=layout;preview.ShowDialog();}catch{recoveryStatus.Text="Could not prepare diagnostic report.";}};
   var clearHistory=new Button{Content="Clear crash history",Width=180,Margin=new Thickness(0,4,0,4)};Round(clearHistory);recovery.Children.Add(clearHistory);clearHistory.Click+=(_,_)=>{if(System.Windows.MessageBox.Show("Clear the local Eclipse crash history? This does not reset your settings.","Clear crash history",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;try{System.IO.File.Delete(crashPath);recoveryStatus.Text="Local crash history cleared.";}catch{recoveryStatus.Text="Could not clear crash history.";}};
   bool recoveryRequested=false;
-  app.DispatcherUnhandledException+=(_,e)=>{RecordCrash(e.Exception);if(recoveryRequested||!prefs.TryGetValue("crashRecovery",out bool enabled)||!enabled||Array.Exists(args,a=>a=="--smoke-test"||a=="--recovered"||a=="--update-health"))return;try{var marker=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"last-recovery.txt");if(System.IO.File.Exists(marker)&&DateTime.UtcNow-System.IO.File.GetLastWriteTimeUtc(marker)<TimeSpan.FromMinutes(10))return;System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(marker)!);System.IO.File.WriteAllText(marker,DateTime.UtcNow.ToString("O"));var exe=Environment.ProcessPath;if(exe==null)return;var launch=new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false};launch.ArgumentList.Add("--recovered");launch.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(launch);recoveryRequested=true;e.Handled=true;app.Shutdown(1);}catch{}};
+  app.DispatcherUnhandledException+=(_,e)=>{RecordCrash(e.Exception);if(recoveryRequested||!prefs.TryGetValue("crashRecovery",out bool enabled)||!enabled||Array.Exists(args,a=>a=="--smoke-test"||a=="--recovered"||a=="--update-health"))return;try{var marker=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"last-recovery.txt");if(!SettingsRecoveryStore.TryClaimRestart(marker,DateTime.UtcNow))return;var exe=Environment.ProcessPath;if(exe==null)return;var launch=new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false};launch.ArgumentList.Add("--recovered");launch.ArgumentList.Add(Environment.ProcessId.ToString());launch.ArgumentList.Add("--safe-mode");using var restarted=System.Diagnostics.Process.Start(launch);if(restarted==null)return;recoveryRequested=true;e.Handled=true;app.Shutdown(1);}catch{}};
   var security=new StackPanel();
   security.Children.Add(new TextBlock{Text="Windows Security",Foreground=Brushes.White,FontSize=16});
   var firewallStatus=new TextBlock{Text="Firewall status not checked",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};security.Children.Add(firewallStatus);
@@ -1065,7 +1077,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    if(!gamingPage.IsVisible)return;
    if(gamingSensors.IsChecked!=true){ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());return;}
    if(!TemperatureEnabled()){ShowTemperatures(TemperatureSensorEngine.Paused(),TemperatureSensorEngine.Paused());nextGamingSensor=DateTime.MinValue;return;}
-   if(gamingSensorBusy||cpuAccess.Starting||DateTime.UtcNow<nextGamingSensor)return;gamingSensorBusy=true;nextGamingSensor=DateTime.UtcNow.AddSeconds(30);
+   if(gamingSensorBusy||cpuAccess.Starting||DateTime.UtcNow<nextGamingSensor||!moduleRecovery.Begin(RecoveryModule.Temperature,autoModuleRecovery))return;gamingSensorBusy=true;nextGamingSensor=DateTime.UtcNow.AddSeconds(30);
    if(gamingCpu.Text=="Off"||gamingCpu.Text=="Paused"||gamingCpu.Text=="—")ShowTemperatures(TemperatureSensorEngine.Waiting(),TemperatureSensorEngine.Waiting());
    try{
     TemperatureSensorEngine.Snapshot snapshot;
@@ -1075,8 +1087,10 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
      snapshot=new(cpu??local.Cpu,local.Gpu);
     }else snapshot=await System.Threading.Tasks.Task.Run(TemperatureSensorEngine.Read);
     if(CanReadTemperature())ShowTemperatures(snapshot.Cpu,snapshot.Gpu);
-   }catch{if(CanReadTemperature()){var unavailable=TemperatureSensorEngine.Unavailable();ShowTemperatures(unavailable.Cpu,unavailable.Gpu);}}
-   finally{gamingSensorBusy=false;}
+    if(snapshot.Cpu.Display=="Unavailable"||snapshot.Gpu.Display=="Unavailable")moduleRecovery.Failure(RecoveryModule.Temperature,new InvalidOperationException("Temperature probe unavailable"));
+    else moduleRecovery.Success(RecoveryModule.Temperature,"Temperature probe completed");
+   }catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Temperature,ex);if(CanReadTemperature()){var unavailable=TemperatureSensorEngine.Unavailable();ShowTemperatures(unavailable.Cpu,unavailable.Gpu);}}
+   finally{gamingSensorBusy=false;moduleRecovery.End(RecoveryModule.Temperature);}
   }
   gamingPage.BindTemperaturePreference(prefs,SavePrefs,enabled=>{nextGamingSensor=DateTime.MinValue;if(enabled)RefreshGamingSensors();else{cpuAccess.Stop();ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());}});
   if(gamingSensors.IsChecked!=true)ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());
@@ -1101,7 +1115,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   var gamingRefresh=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
   void RefreshGaming(){if(!gamingPage.IsVisible)return;gamingState.Text=detectedGame is GameTarget target?GameDisplayName(target):gameRunning?"Detection unavailable":"Ready to play";gamingMode.Text=GamingReduced()?"Reduced load":"Normal";try{var mem=EclipseSensorEngine.Read();gamingRam.Text=mem.FreeRamGb is double free?$"{free:0.0} GB":"—";gamingUsed.Text=mem.RamPercent is double ram?$"{ram:0}%":"—";gamingLoad.Text=mem.CpuPercent is double cpu?$"{cpu:0}%":"—";}catch{gamingRam.Text="Unavailable";}}
   bool gpuCounterBusy=false;DateTime nextGpuCounter=DateTime.MinValue;
-  async void RefreshGpuCounters(){if(!gamingPage.IsVisible||manualSafeMode||gpuCounterBusy||DateTime.UtcNow<nextGpuCounter)return;gpuCounterBusy=true;nextGpuCounter=DateTime.UtcNow.AddSeconds(GamingReduced()?20:10);try{var reading=await System.Threading.Tasks.Task.Run(GpuInventorySensors.Read);if(gamingPage.IsVisible&&!manualSafeMode){gpuLoadCard.Text=reading.BusiestEnginePercent is double load?$"{load:0}%":"—";vramCard.Text=reading.DedicatedGb is double gb?$"{gb:0.0} GB":"—";sharedGpuCard.Text=reading.SharedGb is double shared?$"{shared:0.0} GB":"—";}}catch{gpuLoadCard.Text=vramCard.Text=sharedGpuCard.Text="—";}finally{gpuCounterBusy=false;}}
+  async void RefreshGpuCounters(){if(!gamingPage.IsVisible||manualSafeMode||gpuCounterBusy||DateTime.UtcNow<nextGpuCounter||!moduleRecovery.Begin(RecoveryModule.Gpu,autoModuleRecovery))return;gpuCounterBusy=true;nextGpuCounter=DateTime.UtcNow.AddSeconds(GamingReduced()?20:10);try{var reading=await System.Threading.Tasks.Task.Run(GpuInventorySensors.Read);moduleRecovery.Success(RecoveryModule.Gpu,reading.BusiestEnginePercent!=null?"GPU counters read":"No supported GPU engine counter");if(gamingPage.IsVisible&&!manualSafeMode){gpuLoadCard.Text=reading.BusiestEnginePercent is double load?$"{load:0}%":"—";vramCard.Text=reading.DedicatedGb is double gb?$"{gb:0.0} GB":"—";sharedGpuCard.Text=reading.SharedGb is double shared?$"{shared:0.0} GB":"—";}}catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Gpu,ex);gpuLoadCard.Text=vramCard.Text=sharedGpuCard.Text="—";}finally{gpuCounterBusy=false;moduleRecovery.End(RecoveryModule.Gpu);}}
   gamingRefresh.Tick+=(_,_)=>{RefreshGaming();RefreshGamingSensors();RefreshGpuCounters();RefreshNativeFps();};
   gamingPage.IsVisibleChanged+=(_,_)=>{if(gamingPage.IsVisible){RefreshGaming();RefreshGpuCounters();RefreshGamingSensors();RefreshNativeFps();gamingRefresh.Start();if(detectedGame==null)_=ScanGame();}else{gamingRefresh.Stop();nativeFrames.SetTarget(null);}};
   window.Closed+=(_,_)=>{gamingRefresh.Stop();nativeFrames.Dispose();};
@@ -1139,7 +1153,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    handle.LostMouseCapture+=(_,_)=>{if(draggingIsland){draggingIsland=false;SavePosition();}};
   }
   var dragOption=new CheckBox{Content="Allow mouse dragging",Foreground=Brushes.White,IsChecked=Enabled("allowDrag"),Margin=new Thickness(4)};
-  dragOption.Click+=(_,_)=>{prefs["allowDrag"]=dragOption.IsChecked==true;try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath)!);System.IO.File.WriteAllText(prefPath+".tmp",System.Text.Json.JsonSerializer.Serialize(prefs));System.IO.File.Move(prefPath+".tmp",prefPath,true);}catch{updateStatus.Text="Could not save settings.";}};generalSection.Children.Insert(0,dragOption);
+  dragOption.Click+=(_,_)=>{prefs["allowDrag"]=dragOption.IsChecked==true;SavePrefs();};generalSection.Children.Insert(0,dragOption);
   bool isExpanded=false;
   void ResizeSettingsWindow(bool settings){
    double desiredWidth=settings?Math.Max(740,settingsWidth+16):740,desiredHeight=settings?Math.Max(410,settingsHeight+12):410;
@@ -1160,18 +1174,19 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   async System.Threading.Tasks.Task RefreshComponents(bool manual=false){
    if(!ComponentVisible()||componentBusy)return;
    if(ComponentPaused()){componentStatus.Text=manualSafeMode?"Safe mode: component monitoring paused.":"Component monitoring disabled.";adapterText.Text=coreText.Text=driveText.Text="Paused";nextComponentRead=0;return;}
-   if(!manual&&Environment.TickCount64<nextComponentRead)return;
+   if((!manual&&Environment.TickCount64<nextComponentRead)||!moduleRecovery.Begin(RecoveryModule.Components,autoModuleRecovery&&!manual))return;
    bool reduced=ComponentReduced();componentBusy=true;adapterButton.IsEnabled=false;
    componentStatus.Text="Reading local Windows counters…";
    try{
     var reading=await System.Threading.Tasks.Task.Run(()=>ComponentSensorEngine.Read(reduced&&!manual));
+    moduleRecovery.Success(RecoveryModule.Components,"Component probe completed");
     if(!ComponentVisible()||ComponentPaused())return;
     adapterText.Text=reading.Gpus.Count==0?"GPU counters unavailable.":string.Join("\n\n",System.Linq.Enumerable.Select(reading.Gpus,a=>$"{a.Id}\nPeak engine: {ComponentPercent(a.EnginePercent)} · Dedicated: {ComponentGb(a.DedicatedGb)} · Shared: {ComponentGb(a.SharedGb)}"));
     coreText.Text=reading.Processors.Count==0?"Per-processor counters unavailable.":string.Join("\n",System.Linq.Enumerable.Select(System.Linq.Enumerable.Chunk(reading.Processors,2),pair=>string.Join("     ·     ",System.Linq.Enumerable.Select(pair,c=>$"G{c.Group} / CPU {c.LogicalProcessor}: {ComponentPercent(c.UsagePercent)}"))));
     driveText.Text=reading.Drives.Count==0?"Physical disk counters unavailable.":string.Join("\n\n",System.Linq.Enumerable.Select(reading.Drives,d=>$"Disk {d.Name}\nActive: {ComponentPercent(d.ActivityPercent)} · Read: {ComponentSensorEngine.FormatRate(d.ReadBytesPerSecond)} · Write: {ComponentSensorEngine.FormatRate(d.WriteBytesPerSecond)}"));
     componentStatus.Text=$"Last reading: {reading.SampledAt.ToLocalTime():h:mm:ss tt} · "+(reduced?"Reduced refresh (30s)":"Refresh (10s)");
-   }catch{if(ComponentVisible()&&!ComponentPaused()){componentStatus.Text="Component readings unavailable.";adapterText.Text=coreText.Text=driveText.Text="Unavailable";}}
-   finally{componentBusy=false;adapterButton.IsEnabled=true;nextComponentRead=Environment.TickCount64+(ComponentReduced()?30000:10000);}
+   }catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Components,ex);if(ComponentVisible()&&!ComponentPaused()){componentStatus.Text="Component readings unavailable.";adapterText.Text=coreText.Text=driveText.Text="Unavailable";}}
+   finally{componentBusy=false;moduleRecovery.End(RecoveryModule.Components);adapterButton.IsEnabled=true;nextComponentRead=Environment.TickCount64+(ComponentReduced()?30000:10000);}
   }
   adapterButton.Click+=async (_,_)=>await RefreshComponents(true);
   componentTimer.Tick+=async (_,_)=>await RefreshComponents();
@@ -1213,9 +1228,11 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
     UpdateActivityBudget();return;
    }
    if(!hardware.IsVisible&&!Enabled("smartPerformance")){if(wasMonitoring){telemetry.Reset();wasMonitoring=false;}return;}
+   if(!moduleRecovery.Begin(RecoveryModule.System,autoModuleRecovery))return;
    perfBusy=true;
    try{
     var sample=await System.Threading.Tasks.Task.Run(telemetry.Read);
+    moduleRecovery.Success(RecoveryModule.System,"System telemetry read");
     wasMonitoring=true;
     if(manualSafeMode||!Enabled("resourceMonitor"))return;
     bool low=sample.TotalMemory>0&&(sample.AvailableMemory<1536UL*1024*1024||sample.MemoryPercent>=94);
@@ -1230,8 +1247,8 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
     ramCard.Add(sample.MemoryPercent,sample.MemoryPercent is double m?$"{m:0}% · {(sample.TotalMemory-Math.Min(sample.TotalMemory,sample.AvailableMemory))/1073741824.0:0.0} / {sample.TotalMemory/1073741824.0:0.0} GB":"Unavailable");
     bool reduced=manualSafeMode||batteryReduced||(GamingReduced())||(Enabled("smartPerformance")&&resourcePressure);
     performance.Text=$"Eclipse CPU: {ownCpu} · RAM: {sample.WorkingSet/1048576.0:0} MB\n"+(reduced?"Reduced activity active":"Normal activity")+$" · Last reading {DateTime.Now:h:mm:ss tt}";
-   }catch{if(hardware.IsVisible){cpuCard.Clear("Unavailable");ramCard.Clear("Unavailable");performance.Text="Resource readings unavailable.";}}
-   finally{perfBusy=false;}
+   }catch(Exception ex){moduleRecovery.Failure(RecoveryModule.System,ex);if(autoModuleRecovery){telemetry.Reset();pressureSamples=0;resourcePressure=false;wasMonitoring=false;}if(hardware.IsVisible){cpuCard.Clear("Unavailable");ramCard.Clear("Unavailable");performance.Text="Resource readings unavailable.";}}
+   finally{perfBusy=false;moduleRecovery.End(RecoveryModule.System);}
   }
   refreshBudget=UpdateActivityBudget;
   safeToggle.Checked+=async (_,_)=>await RefreshPerformance();safeToggle.Unchecked+=async (_,_)=>await RefreshPerformance();
@@ -1413,7 +1430,21 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   emptyFeedback.Setters.Add(new Setter(UIElement.VisibilityProperty,Visibility.Collapsed));recoveryFeedbackStyle.Triggers.Add(emptyFeedback);
   recoveryStatus.Style=recoveryFeedbackStyle;recoveryStatus.Foreground=settingsAccent;recoveryStatus.Margin=new Thickness(0,0,0,8);
   recovery.Children.Add(recoveryStatus);
-  var backupCard=GroupCard("Preferences","Keep a local copy of your settings.",Actions(exportSettings,openSettings));
+  var smartRecoveryToggle=new CheckBox{Content="Automatically retry failed modules",Foreground=Brushes.White,IsChecked=autoModuleRecovery};
+  var moduleSummary=new TextBlock{Foreground=settingsAccent,FontSize=13,TextWrapping=TextWrapping.Wrap};
+  var moduleDetails=new TextBlock{Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap};
+  var retryButton=new Button{Content="Retry failed modules",Width=180,Height=30};Round(retryButton);
+  var moduleAdvanced=Advanced("Module status & retry",moduleDetails,retryButton);
+  void RefreshRecoveryUI(){moduleSummary.Text=moduleRecovery.Summary(autoModuleRecovery);if(moduleAdvanced.IsExpanded)moduleDetails.Text=moduleRecovery.Details(autoModuleRecovery);}
+  smartRecoveryToggle.Click+=(_,_)=>{bool previous=autoModuleRecovery;autoModuleRecovery=smartRecoveryToggle.IsChecked==true;prefs["smartModuleRecovery"]=autoModuleRecovery;if(!SavePrefs()){autoModuleRecovery=previous;prefs["smartModuleRecovery"]=previous;smartRecoveryToggle.IsChecked=previous;}RefreshRecoveryUI();};
+  retryButton.Click+=(_,_)=>{moduleRecovery.RetryEligible();nextGamingSensor=DateTime.MinValue;nextGpuCounter=DateTime.MinValue;nextComponentRead=0;recoveryStatus.Text="Retry scheduled at the next eligible refresh.";RefreshRecoveryUI();};
+  var recoveryTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+  recoveryTimer.Tick+=(_,_)=>RefreshRecoveryUI();
+  recovery.IsVisibleChanged+=(_,_)=>{if(recovery.IsVisible){RefreshRecoveryUI();recoveryTimer.Start();}else recoveryTimer.Stop();};
+  moduleAdvanced.Expanded+=(_,_)=>RefreshRecoveryUI();window.Closed+=(_,_)=>recoveryTimer.Stop();RefreshRecoveryUI();
+  if(Array.Exists(args,a=>a=="--recovered"))recoveryStatus.Text="Restarted in safe mode after an unexpected UI failure. Turn off Safe mode when ready.";
+  recovery.Children.Add(GroupCard("Smart Recovery",null,moduleSummary,smartRecoveryToggle,moduleAdvanced));
+  var backupCard=GroupCard("Preferences","Settings are backed up automatically.",settingsBackupStatus,settingsLoadNotice,Actions(exportSettings,openSettings));
   var troubleshootCard=GroupCard("Troubleshooting",null,safeToggle,crashToggle,Actions(crashHistory,reportButton));
   var recoveryPair=new Grid();
   recoveryPair.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
@@ -1450,6 +1481,10 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
       if(saveFooter.ActualHeight<=0||footerBounds.Bottom>bubble.ActualHeight+1||navButtons.Count!=11||pageHost.Content!=entry.panel)throw new InvalidOperationException("Settings layout: "+entry.name);
      }
      ShowSection(10);settingsBody.UpdateLayout();
+     if(moduleAdvanced.IsExpanded||retryButton.IsVisible||!smartRecoveryToggle.IsVisible||!settingsBackupStatus.IsVisible)throw new InvalidOperationException("Smart Recovery default disclosure");
+     moduleAdvanced.IsExpanded=true;settingsBody.UpdateLayout();
+     if(!retryButton.IsVisible||!moduleDetails.IsVisible)throw new InvalidOperationException("Smart Recovery advanced controls");
+     moduleAdvanced.IsExpanded=false;
      if(reportingAdvanced.IsExpanded||endpointInput.IsVisible||clientSecretInput.IsVisible||!exportSettings.IsVisible||!reportButton.IsVisible)throw new InvalidOperationException("Recovery default disclosure");
      reportingAdvanced.IsExpanded=true;settingsBody.UpdateLayout();
      if(!endpointInput.IsVisible||!clientSecretInput.IsVisible||!testConnection.IsVisible)throw new InvalidOperationException("Recovery advanced controls");

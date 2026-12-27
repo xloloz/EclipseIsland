@@ -102,6 +102,15 @@ jobs:
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Game profiles test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Game profiles test failed, exit $($p.ExitCode)" }
+      - name: Test smart recovery, backup integrity and module retry limits
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-smart-recovery-test.txt'
+          Remove-Item $report -ErrorAction SilentlyContinue
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--smart-recovery-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Smart Recovery test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Smart Recovery test failed, exit $($p.ExitCode)" }
       - name: Include optional Spotify bridge setup
         shell: pwsh
         run: Copy-Item standalone/spicetify alpha-output/spicetify -Recurse
@@ -111,13 +120,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.31 automatic game profiles and responsive gaming'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.32 smart recovery and validated preference backups'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.31'
+      BETA_VERSION: '6.1.8.32'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -153,5 +162,5 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Automatic per-game Eclipse resource reduction and saved local executable profiles, expanded game discovery and foreground preference, retention across alt-tab and two-scan exit debounce. Gaming rendering and GPU reads use a lighter refresh budget while music controls remain responsive. Configurable Ctrl+Alt+E gaming island shortcut, with Windows registration conflict status. Preserves signed updates, existing settings, temperature permissions, Spotify audio controls and the permanent installation. Unknown games are recognized heuristically; exclusive fullscreen may hide the overlay. Beta only."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Smart Recovery adds isolated module retries, bounded backoff, validated automatic settings backups and safe-mode UI crash recovery with restart-loop protection. Preferences are restored locally when damaged; corrupt originals are preserved, and stale optional reporting, location and mixer consent is paused. Settings > Recovery includes a simple status card and advanced module details. Preserves signed updates, game profiles, Spotify controls and existing sensor permission requirements. Unsupported hardware is not treated as a fault; a hung native operation is not forcibly restarted. Beta only."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }

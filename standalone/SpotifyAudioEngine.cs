@@ -72,7 +72,7 @@ internal sealed class SpotifyAudioEngine
         }
         return new(Math.Clamp(preferred?.Volume ?? 0, 0, 1), peak, preferred?.Muted ?? false, count);
     }
-    internal Snapshot Read()
+    internal Snapshot Read(bool reportProviderFailure=false)
     {
         lock (gate)
         {
@@ -83,7 +83,7 @@ internal sealed class SpotifyAudioEngine
                     s.AudioMeterInformation.MasterPeakValue, s.SimpleAudioVolume.Mute, preferred,
                     (int)s.State == 1)));
             }
-            catch { }
+            catch when (!reportProviderFailure) { }
             return Aggregate(sessions);
         }
     }

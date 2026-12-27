@@ -8,7 +8,7 @@ internal static class StartupReadiness
         bool changed = false;
         void Default(string key, bool value) { if (prefs.TryAdd(key, value)) changed = true; }
         foreach (var key in new[] { "autoCheck", "autoDownload", "autoInstall", "instantInstall", "pauseGaming",
-            "resourceMonitor", "nativeFps", "smartPerformance", "batterySaver", "gamingReduction", "smartStability", "autoCompatibility" })
+            "resourceMonitor", "nativeFps", "smartPerformance", "batterySaver", "gamingReduction", "smartStability", "autoCompatibility", "smartModuleRecovery", "crashRecovery" })
             Default(key, true);
         // Temperature scans only occur in the Gaming tab. Existing explicit choices are respected.
         if (firstRun) Default("gamingLiveTemperature", true);
@@ -21,11 +21,11 @@ internal static class StartupReadiness
     {
         var prefs = new Dictionary<string, bool>();
         if (!ApplyDefaults(prefs, true) || !prefs["gamingLiveTemperature"] || !prefs["nativeFps"] ||
-            !prefs["smartPerformance"] || !prefs["autoCompatibility"] || prefs["remoteDiagnostics"] || prefs["autoCity"])
+            !prefs["smartPerformance"] || !prefs["autoCompatibility"] || !prefs["smartModuleRecovery"] || !prefs["crashRecovery"] || prefs["remoteDiagnostics"] || prefs["autoCity"])
             throw new InvalidOperationException("Fresh defaults failed.");
-        prefs["gamingLiveTemperature"] = false; prefs["autoCheck"] = false; prefs["resourceMonitor"] = false;
+        prefs["gamingLiveTemperature"] = false; prefs["autoCheck"] = false; prefs["resourceMonitor"] = false; prefs["smartModuleRecovery"] = false; prefs["crashRecovery"] = false;
         ApplyDefaults(prefs, false);
-        if (prefs["gamingLiveTemperature"] || prefs["autoCheck"] || prefs["resourceMonitor"])
+        if (prefs["gamingLiveTemperature"] || prefs["autoCheck"] || prefs["resourceMonitor"] || prefs["smartModuleRecovery"] || prefs["crashRecovery"])
             throw new InvalidOperationException("Existing settings changed.");
         var existing = new Dictionary<string, bool>();
         ApplyDefaults(existing, false);
