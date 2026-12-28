@@ -1,0 +1,88 @@
+name: Package 6.1.8.47 friends beta
+on:
+  push:
+    branches: [standalone-alpha]
+    paths:
+      - '.github/workflows/beta-tester-kit.yml'
+      - 'beta-kit/**'
+permissions:
+  contents: write
+concurrency:
+  group: beta-kit-6.1.8.47
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: windows-latest
+    env:
+      GH_REPO: xloloz/EclipseIsland
+      GH_TOKEN: ${{ github.token }}
+      VERSION: '6.1.8.47'
+      TAG: 'standalone-beta-6.1.8.47'
+      ZIP: 'EclipseIsland-Beta-6.1.8.47-Windows-x64.zip'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the existing published release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = gh release view $env:TAG --json isDraft,isPrerelease,tagName,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $release.isDraft -or !$release.isPrerelease -or $release.tagName -ne $env:TAG) { throw 'Expected published beta release not found' }
+          if ($release.assets.name -contains $env:ZIP) { throw 'Kit already exists; refusing to overwrite published asset' }
+          New-Item -ItemType Directory kit | Out-Null
+          gh release download $env:TAG --dir kit --pattern EclipseIsland.exe --pattern manifest.json --pattern manifest.sig
+          if ($LASTEXITCODE -ne 0) { throw 'Release asset download failed' }
+      - name: Verify original version, manifest signature and executable hash
+        shell: powershell
+        env:
+          SIGNING_KEY: ${{ secrets.ECLIPSE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-Item kit/EclipseIsland.exe
+          if ($exe.VersionInfo.FileVersion -ne $env:VERSION) { throw 'Wrong executable version' }
+          $manifest = Get-Content kit/manifest.json -Raw | ConvertFrom-Json
+          if ($manifest.channel -ne 'standalone-beta' -or $manifest.version -ne $env:VERSION -or $manifest.filename -ne 'EclipseIsland.exe' -or $manifest.size -ne $exe.Length) { throw 'Wrong manifest' }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          if ($manifest.sha256 -ne $hash) { throw 'Executable digest mismatch' }
+          $bytes = [IO.File]::ReadAllBytes("$pwd/kit/manifest.json")
+          $sig = [Convert]::FromBase64String((Get-Content kit/manifest.sig -Raw).Trim())
+          if (!$env:SIGNING_KEY) { throw 'Verification key unavailable' }
+          $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+          try {
+            $rsa.FromXmlString($env:SIGNING_KEY)
+            Remove-Item Env:SIGNING_KEY
+            $public = $rsa.ToXmlString($false)
+          } finally { $rsa.Dispose() }
+          $verifier = New-Object Security.Cryptography.RSACryptoServiceProvider
+          try {
+            $verifier.FromXmlString($public)
+            if (!$verifier.VerifyData($bytes,[Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'),$sig)) { throw 'Invalid signed release manifest' }
+          } finally { $verifier.Dispose() }
+          Write-Host "Original executable verified: version $env:VERSION, SHA256 $hash"
+          Write-Host "Windows Authenticode status: $((Get-AuthenticodeSignature $exe.FullName).Status)"
+      - name: Build and validate the shareable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item beta-kit/START-HERE.txt kit/
+          Copy-Item beta-kit/BETA-TEST-CHECKLIST.txt kit/
+          $expected = @('BETA-TEST-CHECKLIST.txt','EclipseIsland.exe','manifest.json','manifest.sig','START-HERE.txt')
+          $actual = @(Get-ChildItem kit -File | Select-Object -ExpandProperty Name | Sort-Object)
+          if (Compare-Object ($expected | Sort-Object) $actual) { throw 'Unexpected kit contents' }
+          Compress-Archive -Path kit/* -DestinationPath $env:ZIP -CompressionLevel Optimal
+          Expand-Archive -Path $env:ZIP -DestinationPath verify-kit
+          $extracted = @(Get-ChildItem verify-kit -File | Select-Object -ExpandProperty Name | Sort-Object)
+          if (Compare-Object ($expected | Sort-Object) $extracted) { throw 'Archive contents mismatch' }
+          foreach ($file in $expected) {
+            if ((Get-FileHash "kit/$file" -Algorithm SHA256).Hash -ne (Get-FileHash "verify-kit/$file" -Algorithm SHA256).Hash) { throw "Archive integrity failure: $file" }
+          }
+          Get-Item $env:ZIP | Select-Object Name,Length
+          Get-FileHash $env:ZIP -Algorithm SHA256
+      - name: Attach ZIP to the same beta release
+        shell: pwsh
+        run: |
+          gh release upload $env:TAG $env:ZIP
+          if ($LASTEXITCODE -ne 0) { throw 'Release ZIP upload failed' }
+          $assets = (gh release view $env:TAG --json assets | ConvertFrom-Json).assets
+          $kit = $assets | Where-Object name -eq $env:ZIP
+          if ($LASTEXITCODE -ne 0 -or !$kit -or $kit.size -ne (Get-Item $env:ZIP).Length) { throw 'Published ZIP verification failed' }
+          $kit | Select-Object name,size,url

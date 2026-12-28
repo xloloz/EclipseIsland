@@ -1,0 +1,39 @@
+ECLIPSE ISLAND | FRIENDS BETA
+Version 6.1.8.47 (Windows x64)
+Created & developed by Lolo
+
+BEFORE YOU START
+- Use Windows 11 on a 64-bit Intel or AMD PC. This beta may work on compatible Windows 10 builds, but Windows 10 and native ARM64 are not part of this test package.
+- First activation requires an internet connection and a working Windows TPM/device identity. Do not change TPM, Secure Boot, antivirus, or other security settings just to make the beta run.
+- Ask Lolo for your own personal beta license key. It is linked to one PC, so do not forward your key or use someone else's.
+- This is beta software. Save your work and report unexpected behavior. Do not use it on a PC where you are not allowed to install software.
+
+INSTALL
+1. Save the ZIP to your PC, right-click it, select Extract All, and open the extracted folder.
+2. Read these instructions. Run EclipseIsland.exe as your normal Windows user, not as administrator.
+3. On the activation window, enter your tester nickname (letters/numbers/underscore; 3–32 characters) and your private 64-character license key. Select Activate / verify license.
+4. If you want to help the developer with optional anonymous crash and performance summaries, tick the reporting checkbox before activation. Otherwise leave it unchecked. You can change your choice anytime in Recovery.
+5. Eclipse should appear near the top center of the desktop. Its default automatic permanent installation can copy the app into %LOCALAPPDATA%\EclipseIsland\App and create a Start menu shortcut. Launch the installed copy through that shortcut later. Use Control Center > General to manage automatic installation and Start Eclipse with Windows.
+6. Open the island, open Settings / Control Center, and verify the installed version in Updates. The app checks for signed in-place beta updates; no separate package is needed for each subsequent update.
+
+OPTIONAL REPORTING
+- Control Center > Recovery: Send crash diagnostics and/or Send performance summaries automatically. Crash reports contain timestamps, exception types and Eclipse version. Performance summaries include broad hardware categories, Windows/app versions, capability checks and aggregate CPU/RAM usage. They do not contain raw device names, account names, game names, music, keys or private files.
+- The additional Include anonymous module health counts switch is optional and off by default. If enabled alongside performance reporting, it includes numeric health counts in the next eligible regular report. Local event history stays local.
+- Control Center > Security > Optional beta presence: enable only if you are comfortable sharing the app's installed version, whether its UI is open or idle, and last connection with Lolo. This is license-linked and separate from anonymous diagnostics. Off by default; turn it off anytime.
+- Normal first activation sends your nickname (if entered) and proof of device identity to the licensing service; the private license administrator manages expiry and device binding.
+- Optional sensor features may require separate user-approved access or the official temperature helper/driver. Skip any optional feature that needs a permission you are not comfortable granting. Never disable security or install an unknown driver.
+
+TEST
+Open BETA-TEST-CHECKLIST.txt. Start with normal desktop and music use, then gaming, then health and restart checks.
+
+IF SOMETHING GOES WRONG
+- If there is a Windows security warning, stop and ask Lolo to verify the package and publisher details. Do not bypass antivirus or SmartScreen protection. The release includes a cryptographically signed update manifest, which is NOT the same thing as an Authenticode / Windows publisher signature.
+- If activation is rejected, privately contact Lolo with your nickname and the error text, not the license key. Check internet connectivity; TPM/unsupported system errors should be recorded rather than bypassed.
+- If a module fails, open Control Center > Recovery > Smart Health Monitor. Use the normal retry control. If the app is unresponsive, use the Windows system tray's Eclipse exit option if available, or end EclipseIsland.exe with Task Manager and restart it (do not end the game or unrelated processes).
+- Stop testing: turn off optional sharing in Security and Recovery first, and turn off Start Eclipse with Windows in General. Exit Eclipse from the tray. If you want to remove the installation, the app and settings are stored inside your user profile under %LOCALAPPDATA%\EclipseIsland; back up anything you want to keep and ask Lolo for help before deleting files.
+
+OFFICIAL RELEASE
+https://github.com/xloloz/EclipseIsland/releases/tag/standalone-beta-6.1.8.47
+EclipseIsland.exe, manifest.json and manifest.sig were copied unchanged from that release. The build and manifest were verified before packaging. The manifest records the executable's SHA-256 hash. You can compare it with the release's hash using Windows PowerShell:
+  Get-FileHash -Algorithm SHA256 .\EclipseIsland.exe
+Do not send license keys, saved settings, private credentials, or other personal files in your feedback.

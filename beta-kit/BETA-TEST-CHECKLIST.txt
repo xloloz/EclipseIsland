@@ -1,0 +1,47 @@
+ECLIPSE ISLAND | FRIENDS BETA TEST CHECKLIST
+6.1.8.47
+
+Tester nickname:
+Windows version/build:
+CPU model or vendor (optional):
+GPU model or vendor (optional):
+RAM capacity (optional):
+Desktop or laptop:
+Monitor resolution / refresh rate (optional):
+Eclipse version from Updates:
+
+Mark each PASS / FAIL / NOT TESTED / UNSUPPORTED.
+
+[ ] Activation with individual key
+[ ] Island appears at the top center
+[ ] Compact island opens and collapses correctly
+[ ] Music artwork, playback, next/back and seeking (Spotify if installed)
+[ ] Music volume behaves as expected, without affecting unrelated media
+[ ] Quick settings and Control Center open and respond
+[ ] Theme / appearance settings save after restart
+[ ] CPU and RAM readings are plausible
+[ ] Gaming page identifies a supported running game
+[ ] FPS and frame time work in supported DirectX games (if available)
+[ ] GPU and CPU temperature / sensor readings (if available)
+[ ] Gaming reduction does not interfere with gameplay
+[ ] Smart Health Monitor in Recovery shows real status; retry works when a module fails
+[ ] App exits, relaunches and remembers license/settings
+[ ] Updates > Check for updates responds normally
+[ ] Optional reporting (ONLY if you choose to enable it): wait several minutes for eligible samples and check delivery status in Recovery
+[ ] Optional beta presence (ONLY if you choose to enable it): tell Lolo when you enable it; open and collapse the UI, then wait two minutes between transitions
+
+Recommended session:
+- 10 minutes idle / normal desktop + music
+- 20–30 minutes playing a game you already own
+- 5 minutes with the Control Center open, then restart Eclipse
+- Use your PC normally. Do not deliberately stress-test, change system settings, or trigger security restrictions.
+
+If a bug happens, privately send Lolo:
+1. What you were trying to do.
+2. What happened instead.
+3. Steps to reproduce, whether it happened again, and whether you can still use your PC normally.
+4. Optional screenshot cropped to show only Eclipse (redact personal windows/keys).
+5. A reviewed local compatibility report via the Performance page's "Copy beta report" action, if you are comfortable sharing it.
+6. Optional approximate time or screenshots of Recovery's Smart Health Monitor.
+
+Do not share any license code, raw logs containing personal data, system credentials, device identifiers or private files. Unsupported temperature/FPS readings are not automatically bugs; note which feature or hardware was unavailable. Friends should not need access to the Owner Center.
