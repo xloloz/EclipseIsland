@@ -11,6 +11,8 @@ internal static class PawnIoSetup
 {
     internal const string Source = "https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe";
     private const long MaxBytes = 25 * 1024 * 1024;
+    // Microsoft WinGet community manifest for namazso.PawnIO 2.2.0 (x64 and ARM64).
+    internal const string PinnedSha256="1F519A22E47187F70A1379A48CA604981C4FCF694F4E65B734AAA74A9FBA3032";
     internal static bool AllowedRedirect(Uri uri) =>
         uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) &&
         (uri.Host.Equals("github.com",StringComparison.OrdinalIgnoreCase) ||
@@ -45,6 +47,7 @@ internal static class PawnIoSetup
     // conveyed by environment variable, never interpreted as script text.
     private static async Task<bool> VerifyAsync(string path,CancellationToken token)
     {
+        using(var file=File.OpenRead(path)){string actual=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file,token));if(!actual.Equals(PinnedSha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Official installer digest differs from the WinGet manifest: "+actual);}
         string powershell=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
         var info=new ProcessStartInfo(powershell){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Environment.SystemDirectory};
         foreach(string arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-Command",
@@ -55,8 +58,9 @@ internal static class PawnIoSetup
         var stdout=proc.StandardOutput.ReadToEndAsync(token);var stderr=proc.StandardError.ReadToEndAsync(token);
         try{await proc.WaitForExitAsync(token);}catch{try{proc.Kill();}catch{}throw;}
         string[] lines=(await stdout).Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
-        await stderr;
-        return proc.ExitCode==0&&lines.Length==2&&ExpectedPublisher(lines[0],lines[1]);
+        string error=await stderr;
+        if(proc.ExitCode!=0||lines.Length!=2||!ExpectedPublisher(lines[0],lines[1]))throw new InvalidDataException("Official installer SHA256 matches WinGet; Authenticode verification exit "+proc.ExitCode+", reported status/publisher: "+string.Join(" | ",lines)+", details: "+error.Trim());
+        return true;
     }
     internal static async Task<string> InstallAsync(Action<string> progress)
     {
