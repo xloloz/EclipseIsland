@@ -43,24 +43,70 @@ internal static class PawnIoSetup
         }
         throw new InvalidDataException("Too many installer redirects.");
     }
-    // Windows PowerShell is addressed by its full system path. The filename is
-    // conveyed by environment variable, never interpreted as script text.
+    // Use Windows Authenticode directly; no PowerShell or external runtime.
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct TrustFile
+    {
+        public uint Size;
+        public IntPtr Path, File, KnownSubject;
+    }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct TrustData
+    {
+        public uint Size;
+        public IntPtr PolicyCallback, SipClient;
+        public uint UIChoice, RevocationChecks, UnionChoice;
+        public IntPtr FileInfo;
+        public uint StateAction;
+        public IntPtr StateData, UrlReference;
+        public uint ProviderFlags, UIContext;
+        public IntPtr SignatureSettings;
+    }
+    [System.Runtime.InteropServices.DllImport("wintrust.dll",ExactSpelling=true)]
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+    private static extern int WinVerifyTrust(IntPtr hwnd,ref Guid action,ref TrustData data);
+
+    private static int WindowsTrustStatus(string path)
+    {
+        var action=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+        IntPtr pathPtr=System.Runtime.InteropServices.Marshal.StringToCoTaskMemUni(path);
+        IntPtr filePtr=IntPtr.Zero;
+        try
+        {
+            var file=new TrustFile{Size=(uint)System.Runtime.InteropServices.Marshal.SizeOf<TrustFile>(),Path=pathPtr};
+            filePtr=System.Runtime.InteropServices.Marshal.AllocHGlobal((int)file.Size);
+            System.Runtime.InteropServices.Marshal.StructureToPtr(file,filePtr,false);
+            var data=new TrustData{Size=(uint)System.Runtime.InteropServices.Marshal.SizeOf<TrustData>(),
+                UIChoice=2,RevocationChecks=1,UnionChoice=1,FileInfo=filePtr,StateAction=1,ProviderFlags=0x80};
+            try{return WinVerifyTrust(new IntPtr(-1),ref action,ref data);}
+            finally{data.StateAction=2;WinVerifyTrust(new IntPtr(-1),ref action,ref data);}
+        }
+        finally
+        {
+            if(filePtr!=IntPtr.Zero)System.Runtime.InteropServices.Marshal.FreeHGlobal(filePtr);
+            System.Runtime.InteropServices.Marshal.FreeCoTaskMem(pathPtr);
+        }
+    }
     private static async Task<bool> VerifyAsync(string path,CancellationToken token)
     {
-        using(var file=File.OpenRead(path)){string actual=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file,token));if(!actual.Equals(PinnedSha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Official installer digest differs from the WinGet manifest: "+actual);}
-        string powershell=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
-        var info=new ProcessStartInfo(powershell){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Environment.SystemDirectory};
-        foreach(string arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-Command",
-            "$s=Get-AuthenticodeSignature -LiteralPath $env:ECLIPSE_DRIVER_FILE; if($null -eq $s.SignerCertificate){exit 2}; [Console]::WriteLine($s.Status.ToString()); [Console]::WriteLine($s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false));"})
-            info.ArgumentList.Add(arg);
-        info.Environment["ECLIPSE_DRIVER_FILE"]=path;
-        using var proc=Process.Start(info)??throw new InvalidOperationException("Windows signature check could not start.");
-        var stdout=proc.StandardOutput.ReadToEndAsync(token);var stderr=proc.StandardError.ReadToEndAsync(token);
-        try{await proc.WaitForExitAsync(token);}catch{try{proc.Kill();}catch{}throw;}
-        string[] lines=(await stdout).Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
-        string error=await stderr;
-        if(proc.ExitCode!=0||lines.Length!=2||!ExpectedPublisher(lines[0],lines[1]))throw new InvalidDataException("Official installer SHA256 matches WinGet; Authenticode verification exit "+proc.ExitCode+", reported status/publisher: "+string.Join(" | ",lines)+", details: "+error.Trim());
-        return true;
+        using(var file=File.OpenRead(path))
+        {
+            string actual=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(file,token));
+            if(!actual.Equals(PinnedSha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Official installer digest differs from the WinGet manifest: "+actual);
+        }
+        token.ThrowIfCancellationRequested();
+        return await Task.Run(()=>{
+            int status=WindowsTrustStatus(path);
+            string publisher;
+            try{
+                using var signing=System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path);
+                using var certificate=new System.Security.Cryptography.X509Certificates.X509Certificate2(signing);
+                publisher=certificate.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName,false);
+            }catch{publisher="No readable Authenticode signer";}
+            if(status!=0||!ExpectedPublisher("Valid",publisher))
+                throw new InvalidDataException($"Official installer SHA256 matches WinGet; Windows Authenticode 0x{unchecked((uint)status):X8}, publisher: {publisher}");
+            return true;
+        },token);
     }
     internal static async Task<string> InstallAsync(Action<string> progress)
     {
