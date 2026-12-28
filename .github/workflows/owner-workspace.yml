@@ -6,6 +6,10 @@ on:
       - 'owner/**'
       - 'diagnostics/eclipse-diagnostics*worker.mjs'
       - 'licensing/owner-tester-history.sql'
+      - 'licensing/owner-tester-presence.sql'
+      - 'diagnostics/eclipse-licensing-worker.mjs'
+      - 'tests/tester-presence.mjs'
+      - 'tests/tester-presence.py'
       - 'tests/owner-workspace.mjs'
       - 'tests/owner-history.py'
       - '.github/workflows/owner-workspace.yml'
@@ -22,3 +26,5 @@ jobs:
           node-version: '24'
       - run: node tests/owner-workspace.mjs
       - run: python3 tests/owner-history.py
+      - run: node tests/tester-presence.mjs
+      - run: python3 tests/tester-presence.py

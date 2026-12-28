@@ -21,14 +21,20 @@ globalThis.fetch=async(url,opts)=>{
  throw Error('Unexpected URL');
 };
 const row={id:'test-id',username:'tester',expires_at:Math.floor(Date.now()/1000)+1000,revoked:0,bound:1,generation:0,first_observed_at:1,last_verified_at:2};
-const DB={prepare(sql){dbCalls++;let args=[];const query={bind(...a){args=a;return query;},async first(){if(sql.includes('AS total'))return {total:1,active:1,expired:0,revoked:0,linked:1};assert.ok(sql.includes('COUNT(*) AS n'));return {n:1};},async all(){if(sql.includes('owner_tester_activity')&&!historyInstalled)throw Error('D1_ERROR: no such table: owner_tester_activity');if(sql.includes('owner_license_events')){if(!historyInstalled)throw Error('no such table: owner_license_events');return {results:[{event_type:'created',occurred_at:1,generation:0}]};}return {results:[row]};},async run(){lastWrite={sql,args};return {meta:{changes:1}};}};return query;}};
+let presenceInstalled=true,presenceState='online',presenceAge=60;
+const DB={prepare(sql){dbCalls++;let args=[];const query={bind(...a){args=a;return query;},async first(){if(sql.includes('owner_tester_presence')){if(!presenceInstalled)throw Error('no such table: owner_tester_presence');return {online:presenceState==='online'&&presenceAge<=360?1:0,idle:presenceState==='idle'&&presenceAge<=360?1:0,offline:presenceAge>360?1:0};}if(sql.includes('AS total'))return {total:1,active:1,expired:0,revoked:0,linked:1};assert.ok(sql.includes('COUNT(*) AS n'));return {n:1};},async all(){if(sql.includes('owner_tester_presence')){if(!presenceInstalled)throw Error('no such table: owner_tester_presence');return {results:presenceState?[{license_id:row.id,app_version:'6.1.8.45',app_state:presenceState,last_seen_at:Math.floor(Date.now()/1000)-presenceAge}]:[]};}if(sql.includes('owner_tester_activity')&&!historyInstalled)throw Error('D1_ERROR: no such table: owner_tester_activity');if(sql.includes('owner_license_events')){if(!historyInstalled)throw Error('no such table: owner_license_events');return {results:[{event_type:'created',occurred_at:1,generation:0}]};}return {results:[row]};},async run(){lastWrite={sql,args};return {meta:{changes:1}};}};return query;}};
 const env={ACCESS_AUD:'aud',ACCESS_TEAM_DOMAIN:'access.example.test',OWNER_EMAIL:'owner@example.test',REPORT_REPO:'xloloz/EclipseDiagnostics',REPORT_READ_TOKEN:'test-secret',DB};
 const origin='https://owner.example.test';
 const req=(path,jwt=good,opts={},e=env)=>worker.fetch(new Request(origin+path,{...opts,headers:{...(jwt?{'Cf-Access-Jwt-Assertion':jwt}:{}),...opts.headers}}),e);
 for(const jwt of [null,wrong,wrongAud,good.slice(0,-3)+'abc'])assert.equal((await req('/api/testers',jwt)).status,403);
 assert.equal(dbCalls,0);assert.equal(githubCalls,0);
 const page=await req('/');assert.equal(page.status,200);assert.equal(page.headers.get('Cache-Control'),'no-store');const html=await page.text();new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);assert.ok(html.includes('Beta testers'));assert.ok(!html.includes('test-secret'));
-let r=await req('/api/testers?q=test&status=active&device=linked');let d=await r.json();assert.equal(d.historyConfigured,true);assert.equal(d.rows[0].bound,1);
+let r=await req('/api/testers?q=test&status=active&device=linked');let d=await r.json();assert.equal(d.historyConfigured,true);assert.equal(d.rows[0].bound,1);assert.equal(d.presenceConfigured,true);assert.equal(d.rows[0].app_state,'online');assert.equal(d.rows[0].app_version,'6.1.8.45');assert.equal(d.presenceCounts.online,1);
+presenceState='idle';d=await (await req('/api/testers')).json();assert.equal(d.rows[0].app_state,'idle');
+presenceAge=400;d=await (await req('/api/testers')).json();assert.equal(d.rows[0].app_state,'offline');
+presenceState=null;presenceAge=60;d=await (await req('/api/testers')).json();assert.equal(d.rows[0].app_state,'unknown');
+presenceInstalled=false;d=await (await req('/api/testers')).json();assert.equal(d.presenceConfigured,false);assert.equal(d.rows[0].app_version,null);presenceInstalled=true;presenceState='online';
+
 historyInstalled=false;d=await (await req('/api/testers')).json();assert.equal(d.historyConfigured,false);assert.equal((await (await req('/api/history?id=test-id')).json()).configured,false);
 historyInstalled=true;assert.equal((await (await req('/api/history?id=test-id')).json()).rows[0].event_type,'created');
 const post={method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({action:'create',username:'beta-test',days:30})};

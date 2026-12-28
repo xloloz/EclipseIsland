@@ -1,6 +1,6 @@
 # Eclipse Owner Center — beta tester manager
 
-Server-only update. Your existing desktop Owner Center will load the new layout after deployment and reload. No new desktop executable or authentication changes are required.
+The existing desktop Owner Center loads the updated layout after deployment and reload. Optional live status is supported by desktop 6.1.8.46 or newer, after each tester explicitly enables it. Existing authentication is unchanged.
 
 ## Deploy safely
 
@@ -19,3 +19,9 @@ Server-only update. Your existing desktop Owner Center will load the new layout 
 - Diagnostics are read-only and anonymous. No attempt is made to associate reports with individual testers. Only matching Eclipse report issues in the private repository are returned. GitHub credentials stay in the Worker.
 - Pagination reduces page scrolling, and long reports/history dialogs can scroll internally. Smaller windows may still require scrolling or zooming.
 - Local tests: `node tests/owner-workspace.mjs` and `python3 tests/owner-history.py`. The latter exercises the SQL against SQLite; production D1 and Cloudflare need deployment verification.
+
+## Optional presence (6.1.8.46)
+
+Apply `licensing/owner-tester-presence.sql` in the existing licensing D1 database before deploying the updated `diagnostics/eclipse-licensing-worker.mjs` and `owner/eclipse-owner.mjs`. Retain all existing bindings, secrets, and Access policy. Heartbeats use the existing one-time device proof but a distinct signed message; no diagnostic request is generated. Presence is off by default; testers can enable it in Security and turn it off at any time. Open Eclipse UI is online, compact/hidden is idle, and a heartbeat older than six minutes is offline. Never-shared status is unknown. Only the most recent version, state and timestamp are stored for each active license generation; records older than 30 days are ignored and pruned on subsequent accepted heartbeats. Revocation or reset clears the record. The owner can see versions older than the current release. A tester going offline before opting out may leave their last record until the queued deletion reaches the service or retention expires.
+
+Run `node tests/tester-presence.mjs`, `python3 tests/tester-presence.py`, and the Windows transport self-test before publishing. Verify real status by opting in on a licensed PC; no fabricated production tester signals.

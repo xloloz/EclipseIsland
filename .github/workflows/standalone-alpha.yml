@@ -48,6 +48,16 @@ jobs:
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Control Center layout test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Control Center layout failed, exit $($p.ExitCode)" }
+      - name: Optional tester presence transport
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-tester-presence-test.txt'
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--tester-presence-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Tester presence test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Tester presence test failed, exit $($p.ExitCode)" }
+          node tests/tester-presence.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Tester presence Worker test failed' }
       - name: Test authenticated owner navigation
         shell: pwsh
         run: |
@@ -209,13 +219,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.45 desktop Control Center redesign'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.46 opt-in live tester presence'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.45'
+      BETA_VERSION: '6.1.8.46'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -251,6 +261,6 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Redesigned full Control Center with a dedicated dark desktop header, wider navigation, responsive two-column settings cards, a pinned save bar and monitor-aware sizing. The compact island retains its existing layout. Settings, permissions, secure owner login and adaptive owner dashboard fitting are unchanged. Includes native WPF layout regression tests; signed update verification is unchanged."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Optional Privacy-first live tester presence: app open or idle, installed version and heartbeat status for the owner dashboard. Off by default; enable from Security only if you choose. No user activity, game names or diagnostic identity. Signed update and existing license checks unchanged."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
 

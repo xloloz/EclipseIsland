@@ -191,6 +191,7 @@ internal static class Program {
   if(args.Length==2&&args[0]=="--readiness-test"){try{System.IO.File.WriteAllText(args[1],StartupReadiness.SelfTest()+"\n"+PermanentUpdateTarget.SelfTest()+"\n"+SensorAccessSession.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   if(args.Length==2&&args[0]=="--temperature-test"){try{System.IO.File.WriteAllText(args[1],TemperatureSensorEngine.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+  if(args.Length==2&&args[0]=="--tester-presence-test"){try{System.IO.File.WriteAllText(args[1],TesterPresenceTransport.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--control-center-layout-test"){try{System.IO.File.WriteAllText(args[1],ControlCenterChrome.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--gaming-layout-test"){try{System.IO.File.WriteAllText(args[1],GamingDashboard.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--frame-capture-test"){System.IO.File.WriteAllText(args[1],NativeFrameCapture.IntegrationTest());return;}
@@ -1730,10 +1731,51 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   locationPage.Children.Add(GroupCard("Weather",null,weatherStatus,Actions(weatherButton),celsius,weatherAuto,FindText(locationOld,"Weather lookup shares")));
   AddRemaining(locationPage,locationOld,"Additional location controls");
 
+  // Separate opt-in: never infer consent from anonymous diagnostics or activation.
+  bool PresenceOptIn(string key)=>prefs.TryGetValue(key,out bool value)&&value;
+  var presenceToggle=new CheckBox{Content="Share live Eclipse app status with the developer",Foreground=Brushes.White,IsChecked=PresenceOptIn("shareTesterPresence")};
+  var presenceFeedback=new TextBlock{Foreground=settingsAccent,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,0)};
+  bool presenceBusy=false,presenceRerun=false;
+  var presenceLifetime=new System.Threading.CancellationTokenSource();
+  var presenceTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(2)};
+  void RefreshPresenceFeedback(){presenceFeedback.Text=PresenceOptIn("shareTesterPresence")?"Sharing enabled · waiting for connection":PresenceOptIn("presenceClearPending")?"Sharing off · clearing last status when connected":"Sharing off";}
+  async System.Threading.Tasks.Task UpdatePresence(){
+   if(presenceLifetime.IsCancellationRequested)return;
+   if(presenceBusy){presenceRerun=true;return;}
+   if(!PresenceOptIn("shareTesterPresence")&&!PresenceOptIn("presenceClearPending")){presenceTimer.Stop();RefreshPresenceFeedback();return;}
+   if(licenseBusy)return;
+   presenceBusy=true;
+   try{
+    bool sharing=PresenceOptIn("shareTesterPresence");
+    // Idle refers only to Eclipse's own hidden/compact UI, never the user's input or other apps.
+    string state=sharing?(controlCenter?.IsVisible==true&&controlCenter.WindowState!=WindowState.Minimized||isExpanded&&window.IsVisible?"online":"idle"):"off";
+    string version=sharing?System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString()??"":"";
+    bool accepted=await TesterPresenceTransport.Send(licensePath,state,version,presenceLifetime.Token);
+    if(presenceLifetime.IsCancellationRequested)return;
+    if(sharing!=PresenceOptIn("shareTesterPresence")){presenceRerun=true;return;}
+    if(accepted){
+     if(!sharing){prefs["presenceClearPending"]=false;SavePrefs();presenceTimer.Stop();}
+     presenceFeedback.Text=sharing?"Last heartbeat: "+DateTime.Now.ToString("t")+" · "+(state=="online"?"Eclipse UI open":"Eclipse idle"):"Sharing off · last live status cleared";
+    }else presenceFeedback.Text=sharing?"Sharing enabled · service unavailable; will retry":"Sharing off · clearing status will retry";
+   }catch(System.OperationCanceledException){if(!presenceLifetime.IsCancellationRequested)RefreshPresenceFeedback();}
+   catch{if(!presenceLifetime.IsCancellationRequested)presenceFeedback.Text=PresenceOptIn("shareTesterPresence")?"Sharing enabled · connection unavailable; will retry":"Sharing off · clearing status will retry";}
+   finally{presenceBusy=false;if(presenceRerun&&!presenceLifetime.IsCancellationRequested){presenceRerun=false;_ = UpdatePresence();}}
+  }
+  presenceTimer.Tick+=async (_,_)=>await UpdatePresence();
+  presenceToggle.Click+=async (_,_)=>{
+   bool before=PresenceOptIn("shareTesterPresence"),priorPending=PresenceOptIn("presenceClearPending"),enabled=presenceToggle.IsChecked==true;
+   prefs["shareTesterPresence"]=enabled;prefs["presenceClearPending"]=!enabled&&(before||priorPending);
+   if(!SavePrefs()){prefs["shareTesterPresence"]=before;prefs["presenceClearPending"]=priorPending;presenceToggle.IsChecked=before;return;}
+   RefreshPresenceFeedback();presenceTimer.Start();await UpdatePresence();
+  };
+  RefreshPresenceFeedback();
+  window.Loaded+=async (_,_)=>{if(PresenceOptIn("shareTesterPresence")||PresenceOptIn("presenceClearPending")){presenceTimer.Start();await UpdatePresence();}};
+  window.Closed+=(_,_)=>{presenceTimer.Stop();presenceLifetime.Cancel();};
   var securityOld=TakePage(security);
   security.Children.Add(GroupCard("Device license",null,deviceStatus,licenseCountdown,Advanced("License and device identity",deviceCheck,identityStatus,FindText(securityOld,"Your saved license"),licenseInput,activateLicense)));
   var windowsSecurityActions=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(System.Linq.Enumerable.OfType<Button>(securityOld),b=>b!=deviceCheck&&b!=activateLicense));
   security.Children.Add(GroupCard("Windows Security",null,firewallStatus,Actions(windowsSecurityActions)));
+  security.Children.Add(GroupCard("Optional beta presence","Visible only to the authenticated developer. Shares your license-linked Eclipse version and whether the app UI is open or idle, every two minutes. No other apps, games, keystrokes, PC names or location. Turn off to stop sharing and clear the last status when connected.",presenceToggle,presenceFeedback));
 
   var updateOld=TakePage(updateSection);
   updateSection.Children.Add(GroupCard("Installed release",null,FindText(updateOld,"Installed version"),updateStatus,updateProgress,Actions(updateButton,downloadButton,installButton)));

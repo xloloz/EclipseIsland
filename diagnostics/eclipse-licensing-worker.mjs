@@ -13,7 +13,7 @@ export default {
   let stage="request";
   try {
    const path = new URL(req.url).pathname;
-   if(req.method!=="POST" || !["/challenge","/activate","/report"].includes(path))
+   if(req.method!=="POST" || !["/challenge","/activate","/report","/presence"].includes(path))
     return json({error:"Not found"},404);
 
    if(!env.LICENSE_LIMITER)
@@ -135,6 +135,13 @@ export default {
        enc.encode(b.report).byteLength>20000)return json({error:"Invalid report envelope"},400);
    }
 
+   if(path==="/presence"){
+    // Separate opt-in heartbeat. The version and app state are the only metadata.
+    if(Object.keys(b).length!==4||!["online","idle","off"].includes(b.status)||
+       typeof b.version!=="string"||(b.status==="off"?b.version!=="":!/^\d{1,3}(\.\d{1,3}){3}$/.test(b.version)))
+     return json({error:"Invalid presence envelope"},400);
+   }
+
    stage="consume-challenge";
 
    const challenge=await env.DB.prepare(
@@ -162,6 +169,8 @@ export default {
    // domain-separated 32-byte digest compatible with the existing TPM key.
    const proof=path==="/report"?
      await crypto.subtle.digest("SHA-256",enc.encode("EclipseIsland.Report.v1\n"+b.id+"\n"+challenge.nonce+"\n"+b.report)):
+     path==="/presence"?
+     await crypto.subtle.digest("SHA-256",enc.encode("EclipseIsland.Presence.v1\n"+b.id+"\n"+challenge.nonce+"\n"+b.status+"\n"+b.version)):
      nonce;
 
    if(!await crypto.subtle.verify(
@@ -196,6 +205,35 @@ export default {
      status:response.status,
      headers:{"Content-Type":response.headers.get("Content-Type")||"text/plain","Cache-Control":"no-store"}
     });
+   }
+
+   if(path==="/presence"){
+    // No activation or issuance of offline leases. The atomic write rechecks
+    // generation, expiry, revocation and bound device after signature verification.
+    stage="presence-license";
+    const license=await env.DB.prepare("SELECT id FROM licenses WHERE id=? AND revoked=0 AND expires_at>? AND generation=? AND device_public_key=?")
+      .bind(challenge.license_id,now,challenge.generation,challenge.public_key).first();
+    if(!license)return json({error:"Presence denied"},403);
+    const permitted=await env.LICENSE_LIMITER.limit({key:"presence:"+license.id});
+    if(!permitted.success)return json({error:"Too many presence updates"},429);
+    stage="presence-write";
+    try{
+     if(b.status==="off"){
+      await env.DB.prepare("DELETE FROM owner_tester_presence WHERE license_id=? AND generation=? AND EXISTS(SELECT 1 FROM licenses WHERE id=? AND generation=? AND device_public_key=?)")
+        .bind(license.id,challenge.generation,license.id,challenge.generation,challenge.public_key).run();
+      return json({accepted:true,sharing:false});
+     }
+     const current=await env.DB.prepare(`INSERT INTO owner_tester_presence(license_id,generation,app_version,app_state,last_seen_at)
+       SELECT id,generation,?,?,? FROM licenses WHERE id=? AND revoked=0 AND expires_at>? AND generation=? AND device_public_key=?
+       ON CONFLICT(license_id) DO UPDATE SET generation=excluded.generation,app_version=excluded.app_version,
+       app_state=excluded.app_state,last_seen_at=excluded.last_seen_at
+       WHERE excluded.generation<>owner_tester_presence.generation OR excluded.last_seen_at>=owner_tester_presence.last_seen_at
+       RETURNING license_id`)
+       .bind(b.version,b.status,now,license.id,now,challenge.generation,challenge.public_key).first();
+     if(!current)return json({error:"Presence denied"},403);
+     await env.DB.prepare("DELETE FROM owner_tester_presence WHERE last_seen_at<?").bind(now-30*86400).run();
+     return json({accepted:true,sharing:true});
+    }catch(e){console.error("Presence storage unavailable",e?.name??"Error");return json({error:"Presence unavailable"},503);}
    }
 
    stage="bind-device";
@@ -278,3 +316,4 @@ export default {
   }
  }
 };
+
