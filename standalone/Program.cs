@@ -188,6 +188,7 @@ internal static class Program {
   return gate.ShowDialog()==true;
  }
  [STAThread] static void Main(string[] args) {
+  if(args.Length==2&&args[0]=="--dock-test"){try{System.IO.File.WriteAllText(args[1],EclipseDockWindow.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--island-presentation-test"){try{System.IO.File.WriteAllText(args[1],IslandPresentationTests.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--island-chrome-test"){try{System.IO.File.WriteAllText(args[1],IslandChrome.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--pawnio-verify-download"){try{System.IO.File.WriteAllText(args[1],PawnIoSetup.VerifyDownloadOnlyAsync().GetAwaiter().GetResult());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -1505,7 +1506,11 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   window.Closed+=(_,_)=>{gamingRefresh.Stop();nativeFrames.Dispose();fpsAccess.Stop();};
   int selectedTab=0;Action<int>? resizeTab=null,revealTab=null;
   var quickPage=new IslandQuickControls{Visibility=Visibility.Collapsed};
+  var dockPins=new DockPins(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"dock-pins.json"));
   var toolsPage=IslandChrome.Tools();toolsPage.Visibility=Visibility.Collapsed;
+  var launcherTitle=IslandChrome.Label("Pinned apps",14);launcherTitle.Margin=new Thickness(3,5,3,0);toolsPage.Children.Add(launcherTitle);
+  var launcherStatus=IslandChrome.Label("Right-click a shortcut to edit it.",11,IslandChrome.Muted);
+  var launcherStrip=new DockPinStrip(dockPins,message=>launcherStatus.Text=message);toolsPage.Children.Add(launcherStrip);toolsPage.Children.Add(launcherStatus);window.Closed+=(_,_)=>launcherStrip.Detach();
   var tabButtons=new Button[6];
   void SelectTab(int index){
    selectedTab=index;var music=index==0?Visibility.Visible:Visibility.Collapsed;
@@ -1576,7 +1581,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   }
   resizeTab=index=>{
    if(!isExpanded)return;ApplyIslandSurface();
-   double h=index==0?222:index==1?WidgetHeight():index==3?GamingDashboard.ExpandedHeight:index==4?324:index==5?224:settingsHeight;
+   double h=index==0?222:index==1?WidgetHeight():index==3?GamingDashboard.ExpandedHeight:index==4?324:index==5?318:settingsHeight;
    double w=index==3?Math.Max(GamingDashboard.ExpandedWidth,IslandChrome.Width):index==2?settingsWidth:IslandChrome.Width;
    bubble.CornerRadius=new CornerRadius(12,12,22,22);ResizeIsland(w,h,index==2,MotionMs());
   };
@@ -1807,10 +1812,36 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   bubble.MouseLeave+=(_,_)=> { collapseTimer.Stop(); collapseTimer.Start(); };
   window.Deactivated+=(_,_)=>{if(isExpanded){collapseTimer.Stop();collapseTimer.Start();}};
   window.Closed+=(_,_)=>collapseTimer.Stop();
+  // Optional Windows companion dock. Never alters Explorer, the native taskbar,
+  // shell registry or taskbar autohide. Default off on upgrades and first launch.
+  EclipseDockWindow? desktopDock=null;
+  bool DockEnabled()=>prefs.TryGetValue("desktopDock",out bool enabled)&&enabled;
+  var dockEnable=new CheckBox{Content="Show the optional bottom Eclipse Dock",Foreground=Brushes.White,IsChecked=DockEnabled()};
+  Forms.ToolStripMenuItem? dockTray=null;
+  void OpenDockTab(int index){
+   if(controlCenter!=null){controlCenter.Activate();return;}
+   UserShow();if(isExpanded&&selectedTab==index&&shortcutPinned){Expand(false);return;}
+   Expand(true);if(isExpanded){shortcutPinned=true;collapseTimer.Stop();SelectTab(index);}
+  }
+  void RefreshDock(){
+   if(DockEnabled()&&desktopDock==null){
+    desktopDock=new EclipseDockWindow(dockPins,()=>window.IsVisible&&!manualSafeMode&&!gameRunning&&controlCenter==null,()=>song.Text,
+     ()=>SetDockEnabled(false),()=>Media(0x5B),()=>OpenDockTab(0),()=>OpenDockTab(4),()=>{ShowSection(0);OpenControlCenter();});
+   }
+   desktopDock?.Enable(DockEnabled());
+  }
+  void SetDockEnabled(bool enabled){
+   bool old=DockEnabled();prefs["desktopDock"]=enabled;if(!SavePrefs())prefs["desktopDock"]=old;
+   dockEnable.IsChecked=DockEnabled();if(dockTray!=null)dockTray.Checked=DockEnabled();RefreshDock();
+  }
+  dockEnable.Click+=(_,_)=>SetDockEnabled(dockEnable.IsChecked==true);
+  window.Loaded+=(_,_)=>RefreshDock();window.IsVisibleChanged+=(_,_)=>{if(desktopDock!=null)desktopDock.Enable(DockEnabled());};
+  window.Closed+=(_,_)=>{desktopDock?.Dispose();desktopDock=null;};
   using var tray=new Forms.NotifyIcon { Icon=System.Drawing.SystemIcons.Application, Text="Eclipse Island Alpha", Visible=true };
   using var menu=new Forms.ContextMenuStrip();
   menu.Items.Add("Show",null,(_,_)=>UserShow());
   menu.Items.Add("Hide",null,(_,_)=>UserHide());
+  dockTray=new Forms.ToolStripMenuItem("Eclipse Dock"){Checked=DockEnabled()};dockTray.Click+=(_,_)=>SetDockEnabled(!DockEnabled());menu.Items.Add(dockTray);
   menu.Items.Add("Safe mode",null,(_,_)=>{safeToggle.IsChecked=true;UserShow();});
   menu.Items.Add("Exit",null,(_,_)=>app.Shutdown());
   tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>UserShow();
@@ -1847,6 +1878,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   generalSection.Children.Add(DesktopWide(GroupCard("Your Eclipse","Live status and automatic setup.",readinessSummary,gameStatus,actions)));
   generalSection.Children.Add(GroupCard("Startup",null,startupToggle,startupStatus,FindText(generalOld,"Startup delay"),delayPicker));
   generalSection.Children.Add(GroupCard("Position & behavior",null,dragOption,snapOption,resetPosition));
+  generalSection.Children.Add(GroupCard("Eclipse Dock","An optional bottom launcher and window switcher. Windows keeps its own taskbar. The dock sits above it and hides during gameplay/fullscreen apps.",dockEnable));
   generalSection.Children.Add(GroupCard("Installation",null,installInfo,autoPermanentOption,Advanced("Permanent installation & old copies",Actions(migrateButton,cleanButton))));
   var remainingGeneral=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(Unplaced(generalOld),x=>x!=crashToggle));
   if(remainingGeneral.Length>0)generalSection.Children.Add(GroupCard("Additional preferences",null,remainingGeneral));
