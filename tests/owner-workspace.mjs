@@ -39,3 +39,28 @@ assert.equal((await (await req('/api/reports',good,{}, {...env,REPORT_READ_TOKEN
 d=await (await req('/api/reports')).json();assert.equal(d.rows.length,1);assert.equal(d.rows[0].version,'6.1.8.44');assert.ok(d.hasMore);assert.ok(!JSON.stringify(d).includes('script'));assert.ok(!JSON.stringify(d).includes('test-secret'));
 d=await (await req('/api/reports/42')).json();assert.equal(d.body,issue.body);assert.equal((await req('/api/reports/43')).status,404);privateRepo=false;assert.equal((await req('/api/reports')).status,503);
 console.log('Owner workspace: authentication, origin check, license mutation, history fallback, private report filtering and UI syntax passed.');
+
+import fs from 'node:fs/promises';
+const baseReceiver=await fs.readFile(new URL('../diagnostics/eclipse-diagnostics-worker.mjs',import.meta.url),'utf8');
+const extendedReceiver=await fs.readFile(new URL('../diagnostics/eclipse-diagnostics-owner-worker.mjs',import.meta.url),'utf8');
+assert.ok(extendedReceiver.startsWith(baseReceiver+'\n'));
+const shim=extendedReceiver.replace('import { WorkerEntrypoint } from "cloudflare:workers";','class WorkerEntrypoint { constructor(ctx,env){this.ctx=ctx;this.env=env;} }');
+const receiver=await import('data:text/javascript;base64,'+Buffer.from(shim).toString('base64'));
+const reader=new receiver.OwnerReports({}, {REPORT_REPO:'xloloz/EclipseDiagnostics',GITHUB_TOKEN:'test-secret'});
+privateRepo=true;
+const bound={...env,REPORT_READ_TOKEN:undefined,DIAGNOSTIC_READER:reader};
+let before=githubCalls;
+assert.equal((await req('/api/reports',wrong,{},bound)).status,403);
+assert.equal(githubCalls,before);
+const reports=await (await req('/api/reports?state=open&page=1',good,{},bound)).json();
+assert.equal(reports.configured,true);assert.equal(reports.rows.length,1);assert.equal(reports.rows[0].version,'6.1.8.44');assert.ok(reports.hasMore);
+assert.equal((await (await req('/api/reports/42',good,{},bound)).json()).body,issue.body);
+assert.equal((await req('/api/reports/43',good,{},bound)).status,404);
+assert.equal((await req('/api/reports/0',good,{},bound)).status,404);
+assert.equal((await receiver.default.fetch(new Request('https://receiver.example.test/api/reports'),{})).status,404);
+await assert.rejects(()=>reader.listReports('all',0));
+await assert.rejects(()=>reader.getReport(-1));
+const otherReader=new receiver.OwnerReports({}, {REPORT_REPO:'xloloz/other',GITHUB_TOKEN:'test-secret'});
+await assert.rejects(()=>otherReader.listReports('all',1));
+privateRepo=false;assert.equal((await req('/api/reports',good,{},bound)).status,500);
+console.log('Named diagnostic RPC: access isolation, report validation, private repo gate, unchanged ingest handler and no public report route passed.');
