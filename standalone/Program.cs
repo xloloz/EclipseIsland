@@ -188,6 +188,7 @@ internal static class Program {
   return gate.ShowDialog()==true;
  }
  [STAThread] static void Main(string[] args) {
+  if(args.Length==2&&args[0]=="--island-chrome-test"){try{System.IO.File.WriteAllText(args[1],IslandChrome.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--pawnio-verify-download"){try{System.IO.File.WriteAllText(args[1],PawnIoSetup.VerifyDownloadOnlyAsync().GetAwaiter().GetResult());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--beta48-policy-test"){try{System.IO.File.WriteAllText(args[1],Beta48Policy.SelfTest()+"\n"+PawnIoSetup.SelfTest()+"\n"+WidgetLayout.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length>0&&args[0]=="--fps-sensor-helper"){Environment.ExitCode=args.Length==5?FpsAccessSession.Worker(args[1],args[2],args[3],args[4]):2;return;}
@@ -245,13 +246,13 @@ internal static class Program {
   var area=SystemParameters.WorkArea;
   window.Left=area.Left+(area.Width-window.Width)/2; window.Top=area.Top+8;
   var panel=new StackPanel { Height=40, Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center };
-  var compactTitle=new TextBlock { Text="Spotify", Foreground=Brushes.White, FontSize=13, Width=112, TextTrimming=TextTrimming.CharacterEllipsis, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(8) };
+  var compactTitle=new TextBlock { Text="Spotify", Foreground=Brushes.White, FontSize=12, Width=138, TextTrimming=TextTrimming.CharacterEllipsis, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(8) };
   var compactArt=new Image{Width=30,Height=30,Stretch=Stretch.UniformToFill};
-  panel.Children.Add(new Border{CornerRadius=new CornerRadius(6),Child=compactArt,ClipToBounds=true});panel.Children.Add(compactTitle);compactTitle.Opacity=0;
+  panel.Children.Add(new Border{CornerRadius=new CornerRadius(8),Background=IslandChrome.Surface,Child=compactArt,ClipToBounds=true});panel.Children.Add(compactTitle);compactTitle.Opacity=1;
   using var bridge=new SpotifyBridge();
-  var art=new Image{Width=72,Height=72,Stretch=Stretch.UniformToFill};
-  var song=new TextBlock{Text="Spotify",FontSize=18,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextTrimming=TextTrimming.CharacterEllipsis,Width=210};
-  var artist=new TextBlock{Foreground=Brushes.Silver,FontSize=14,Width=210,TextTrimming=TextTrimming.CharacterEllipsis};
+  var art=new Image{Width=62,Height=62,Stretch=Stretch.UniformToFill};
+  var song=new TextBlock{Text="Spotify",FontSize=16,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextTrimming=TextTrimming.CharacterEllipsis,Width=174};
+  var artist=new TextBlock{Foreground=Brushes.Silver,FontSize=12,Width=174,TextTrimming=TextTrimming.CharacterEllipsis};
   var info=new StackPanel{Margin=new Thickness(12,0,0,0),VerticalAlignment=VerticalAlignment.Center};info.Children.Add(song);info.Children.Add(artist);
   var trackRow=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(4,4,4,4)};trackRow.Children.Add(new Border{CornerRadius=new CornerRadius(12),ClipToBounds=true,Child=art});trackRow.Children.Add(info);
   var idleMusicAccent=Color.FromRgb(158,155,172);
@@ -269,7 +270,7 @@ internal static class Program {
   var progress=new Slider{Minimum=0,Maximum=1,Width=380,IsMoveToPointEnabled=true,IsEnabled=false};
   StyleSlider(progress);
   var time=new TextBlock{Foreground=Brushes.Silver,FontSize=11,HorizontalAlignment=HorizontalAlignment.Center};
-  var timeline=new StackPanel();timeline.Children.Add(progress);timeline.Children.Add(time);
+  var timeline=new StackPanel{Margin=new Thickness(0,1,0,4)};timeline.Children.Add(progress);timeline.Children.Add(time);
   bool updatingProgress=false;
   bool seeking=false;
   DateTime seekUntil=DateTime.MinValue;
@@ -417,7 +418,7 @@ internal static class Program {
   SkiaSharp.Views.WPF.SKElement? skiaBars=null;float skiaLevel=0;double skiaTime=0;bool skiaFailed=false;
   void EnsureSkia(){if(skiaBars!=null||skiaFailed)return;try{skiaBars=new SkiaSharp.Views.WPF.SKElement{Width=216,Height=28,Visibility=Visibility.Collapsed};skiaBars.PaintSurface+=(_,args)=>{try{var canvas=args.Surface.Canvas;canvas.Clear(SkiaSharp.SKColors.Transparent);float w=args.Info.Width/24f;using var paint=new SkiaSharp.SKPaint{IsAntialias=true,Color=new SkiaSharp.SKColor(accent.Color.R,accent.Color.G,accent.Color.B)};for(int j=0;j<24;j++){float h=(float)(args.Info.Height*(.11+.78*skiaLevel*(.55+.45*Math.Sin(skiaTime*8+j*.7))));canvas.DrawRoundRect(new SkiaSharp.SKRect(j*w+w*.22f,(args.Info.Height-h)/2,(j+1)*w-w*.22f,(args.Info.Height+h)/2),w*.25f,w*.25f,paint);}}catch{skiaFailed=true;}};expandedBars.Children.Add(skiaBars);}catch{skiaFailed=true;}}
 
-  panel.Children.Add(bars); compactTitle.Visibility=Visibility.Collapsed; panel.Width=200; panel.HorizontalAlignment=HorizontalAlignment.Stretch; panel.Children.Insert(1,new Border{Width=115});
+  panel.Children.Add(bars); compactTitle.Visibility=Visibility.Visible; panel.Width=242; panel.HorizontalAlignment=HorizontalAlignment.Center;
   foreach(var b in new[]{hide,exit}) { Round(b); b.Width=48; b.Background=new SolidColorBrush(Color.FromRgb(42,42,48)); b.Foreground=Brushes.White; b.BorderThickness=new Thickness(0); b.Visibility=Visibility.Visible; b.Opacity=0; b.IsHitTestVisible=false; }
   var mediaPanel=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Center, Opacity=0, IsHitTestVisible=false };
   foreach(var item in new (string label,byte key)[]{("⏮",0xB1),("▶ / Ⅱ",0xB3),("⏭",0xB0)}) {
@@ -425,9 +426,9 @@ internal static class Program {
    byte key=item.key; Round(control,key==0xB3);control.Content=MediaIcon(key);if(key==0xB3)playButton=control;else if(key==0xB1)previousButton=control;else nextButton=control;control.IsEnabled=false; control.Click+=async (_,_)=>{string action=key==0xB1?"previous":key==0xB0?"next":"toggle";await NativeTransport(action);}; mediaPanel.Children.Add(control);
   }
   
-  var volume=new Slider { Minimum=0,Maximum=100,Width=220,Margin=new Thickness(8),Foreground=new SolidColorBrush(Color.FromRgb(30,215,96)),IsMoveToPointEnabled=true };
+  var volume=new Slider { Minimum=0,Maximum=100,Width=164,Margin=new Thickness(8),Foreground=new SolidColorBrush(Color.FromRgb(30,215,96)),IsMoveToPointEnabled=true };
   StyleSlider(volume);
-  var volumeText=new TextBlock { Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Text="Volume" };
+  var volumeText=new TextBlock { Foreground=Brushes.White,FontSize=11,MaxWidth=143,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,Text="Volume" };
   var volumeRow=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center };volumeRow.Children.Add(volume);volumeRow.Children.Add(volumeText);
   var connectQuick=new Button{Content="Connect Spotify",Visibility=Visibility.Collapsed,Width=124,Height=28,Margin=new Thickness(8,0,0,0),ToolTip="Connect once through Spotify to control the desktop app volume directly."};Round(connectQuick);volumeRow.Children.Add(connectQuick);
   bool spotifyDesktopDetected=false;DateTime nextSpotifyDetect=DateTime.MinValue;
@@ -1498,28 +1499,33 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   gamingPage.IsVisibleChanged+=(_,_)=>{if(gamingPage.IsVisible){RefreshGaming();RefreshGpuCounters();RefreshGamingSensors();RefreshNativeFps();gamingRefresh.Start();if(detectedGame==null)_=ScanGame();}else{gamingRefresh.Stop();smartHealth.ResetSensors();nativeFrames.SetTarget(null);fpsAccess.Stop();}};
   window.Closed+=(_,_)=>{gamingRefresh.Stop();nativeFrames.Dispose();fpsAccess.Stop();};
   int selectedTab=0;Action<int>? resizeTab=null;
-  var tabButtons=new Button[4];
+  var quickPage=new IslandQuickControls{Visibility=Visibility.Collapsed};
+  var toolsPage=IslandChrome.Tools();toolsPage.Visibility=Visibility.Collapsed;
+  var tabButtons=new Button[6];
   void SelectTab(int index){
    selectedTab=index;resizeTab?.Invoke(index);var music=index==0?Visibility.Visible:Visibility.Collapsed;
    trackRow.Visibility=expandedBars.Visibility=timeline.Visibility=mediaPanel.Visibility=volumeRow.Visibility=music;
    settingsPage.Visibility=index==2?Visibility.Visible:Visibility.Collapsed;
    widgetsPage.Visibility=index==1?Visibility.Visible:Visibility.Collapsed;gamingPage.Visibility=index==3?Visibility.Visible:Visibility.Collapsed;
+   quickPage.Visibility=index==4?Visibility.Visible:Visibility.Collapsed;toolsPage.Visibility=index==5?Visibility.Visible:Visibility.Collapsed;
    if(index==1){OpenWidgetHub();RefreshWidgetHub();}clockLabel.Text=DateTime.Now.ToString("h:mm tt");dateLabel.Text=DateTime.Now.ToString("dddd, MMMM d");
-   for(int i=0;i<4;i++)if(tabButtons[i]!=null)tabButtons[i].Background=i==index?new SolidColorBrush(Color.FromRgb(65,65,72)):Brushes.Transparent;
+   for(int i=0;i<tabButtons.Length;i++)if(tabButtons[i]!=null)IslandChrome.Select(tabButtons[i],i==index);
   }
-  navigateWidget=SelectTab;
-  string[] tabNames={"Music","Widgets","Settings","Gaming"};string[] tabPaths={"M 8,3 L 18,1 18,14 14,17 10,16 10,13 15,11 15,5 8,7 8,17 4,20 0,19 0,16 5,14 5,4 Z","M 1,1 H 9 V 9 H 1 Z M 12,1 H 20 V 9 H 12 Z M 1,12 H 9 V 20 H 1 Z M 12,12 H 20 V 20 H 12 Z","M 1,3 H 20 V 5 H 1 Z M 1,9 H 20 V 11 H 1 Z M 1,15 H 20 V 17 H 1 Z M 5,1 H 8 V 7 H 5 Z M 13,7 H 16 V 13 H 13 Z M 7,13 H 10 V 19 H 7 Z","M 5,5 H 15 Q 18,5 19,9 L 20,15 Q 20,18 17,17 L 14,14 H 6 L 3,17 Q 0,18 0,15 L 1,9 Q 2,5 5,5 Z M 4,8 V 13 M 2,10 H 7 M 14,9 H 16 M 17,12 H 19"};
-  for(int i=0;i<4;i++){int index=i;var b=new Button{Width=32,Height=26,Margin=new Thickness(2),ToolTip=tabNames[i],Content=new System.Windows.Shapes.Path{Data=Geometry.Parse(tabPaths[i]),Fill=Brushes.White,Width=14,Height=14,Stretch=Stretch.Uniform}};Round(b);tabButtons[i]=b;b.Click+=(_,_)=>SelectTab(index);tabs.Children.Add(b);}
+  void NavigateIsland(int index){if(index==2){ShowSection(0);OpenControlCenter();}else SelectTab(index);}
+  navigateWidget=NavigateIsland;
+  foreach(var (index,title,glyph) in new[]{(0,"Music","♫"),(1,"Widgets","▦"),(4,"Quick","◫"),(3,"Gaming","◇"),(5,"Tools","＋"),(2,"Settings","⚙")}){
+   var b=IslandChrome.Tab(title,glyph);tabButtons[index]=b;b.Click+=(_,_)=>NavigateIsland(index);tabs.Children.Add(b);
+  }
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel);var dragHeader=new Grid{Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Stretch,Visibility=Visibility.Collapsed};dragHeader.Children.Add(tabs);content.Children.Add(dragHeader); var musicHeader=new Grid{Margin=new Thickness(10,0,10,0)};musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});musicHeader.Children.Add(trackRow);Grid.SetColumn(mediaPanel,1);musicHeader.Children.Add(mediaPanel);content.Children.Add(musicHeader);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
-  mediaPanel.Visibility=Visibility.Collapsed;content.Children.Add(widgetsPage);content.Children.Add(settingsPage);content.Children.Add(gamingPage);
-  var bubble=new Border { Width=240, Height=40, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
-  var glass=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.8,1)};glass.GradientStops.Add(new GradientStop(Color.FromRgb(36,35,42),0));glass.GradientStops.Add(new GradientStop(Color.FromRgb(7,7,10),.55));glass.GradientStops.Add(new GradientStop(Color.FromRgb(18,17,22),1));bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[0].Color=Color.FromRgb((byte)(a.R*.38),(byte)(a.G*.38),(byte)(a.B*.38));glass.GradientStops[2].Color=Color.FromRgb((byte)(a.R*.17),(byte)(a.G*.17),(byte)(a.B*.17));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(35,255,255,255));bubble.BorderThickness=new Thickness(1);
+  mediaPanel.Visibility=Visibility.Collapsed;content.Children.Add(widgetsPage);content.Children.Add(settingsPage);content.Children.Add(gamingPage);content.Children.Add(quickPage);content.Children.Add(toolsPage);
+  var bubble=new Border { Width=IslandChrome.CompactWidth, Height=40, HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Top, Background=new SolidColorBrush(Color.FromRgb(8,8,10)), CornerRadius=new CornerRadius(24), Child=content, ClipToBounds=true };
+  var glass=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.8,1)};glass.GradientStops.Add(new GradientStop(Color.FromRgb(38,40,58),0));glass.GradientStops.Add(new GradientStop(Color.FromRgb(15,18,27),.55));glass.GradientStops.Add(new GradientStop(Color.FromRgb(20,24,37),1));bubble.Background=glass;accent.Changed+=(_,_)=>{var a=accent.Color;glass.GradientStops[0].Color=Color.FromRgb((byte)(a.R*.38),(byte)(a.G*.38),(byte)(a.B*.38));glass.GradientStops[2].Color=Color.FromRgb((byte)(a.R*.17),(byte)(a.G*.17),(byte)(a.B*.17));};bubble.BorderBrush=new SolidColorBrush(Color.FromArgb(115,184,182,225));bubble.BorderThickness=new Thickness(1);
   var root=new Grid(); root.Children.Add(bubble); window.Content=root;
   var positionPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"position.json");
   void SavePosition(){try{System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(positionPath)!);System.IO.File.WriteAllText(positionPath,System.Text.Json.JsonSerializer.Serialize(new[]{window.Left+(window.Width-740)/2,window.Top}));}catch{}}
   try{var pos=System.Text.Json.JsonSerializer.Deserialize<double[]>(System.IO.File.ReadAllText(positionPath));if(pos!=null&&pos.Length==2&&double.IsFinite(pos[0])&&double.IsFinite(pos[1])&&pos[0]+window.Width/2>=SystemParameters.VirtualScreenLeft&&pos[0]+window.Width/2<SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth&&pos[1]>=SystemParameters.VirtualScreenTop&&pos[1]<SystemParameters.VirtualScreenTop+SystemParameters.VirtualScreenHeight-48){window.Left=pos[0];window.Top=pos[1];}}catch{}
   var grip=new TextBlock{Text="⠿",Foreground=Brushes.Silver,FontSize=20,Width=28,TextAlignment=TextAlignment.Center,Cursor=System.Windows.Input.Cursors.SizeAll,ToolTip="Drag Eclipse to another position or monitor"};
-  panel.Children.Insert(0,grip);grip.Width=18;grip.Opacity=0;panel.Width=228;panel.MouseEnter+=(_,_)=>grip.Opacity=1;panel.MouseLeave+=(_,_)=>grip.Opacity=0;
+  panel.Children.Insert(0,grip);grip.Width=18;grip.Opacity=0;panel.Width=242;panel.MouseEnter+=(_,_)=>grip.Opacity=1;panel.MouseLeave+=(_,_)=>grip.Opacity=0;
   var resetPosition=new Button{Content="Reset position",Margin=new Thickness(4)};Round(resetPosition);resetPosition.Width=140;resetPosition.Click+=(_,_)=>{var work=SystemParameters.WorkArea;window.Left=work.Left+(work.Width-window.Width)/2;window.Top=work.Top+8;SavePosition();};generalSection.Children.Add(resetPosition);
   if(!prefs.ContainsKey("snapPosition"))prefs["snapPosition"]=true;
   var snapOption=new CheckBox{Content="Snap to monitor center and edges",Foreground=Brushes.White,IsChecked=Enabled("snapPosition")};generalSection.Children.Add(snapOption);snapOption.Click+=(_,_)=>{prefs["snapPosition"]=snapOption.IsChecked==true;SavePrefs();};
@@ -1540,7 +1546,17 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    if(Math.Abs(window.Width-desiredWidth)>1){double delta=(desiredWidth-window.Width)/2;window.Width=desiredWidth;window.Left-=delta;}
    window.Height=desiredHeight;
   }
-  resizeTab=index=>{if(!isExpanded)return;ResizeSettingsWindow(index==2);bubble.Background=index==2?settingsSurface:Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;double h=index==0?260:index==1?365:index==3?GamingDashboard.ExpandedHeight:settingsHeight;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==3?GamingDashboard.ExpandedWidth:index==2?settingsWidth:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  resizeTab=index=>{
+   if(!isExpanded)return;ResizeSettingsWindow(index==2);
+   bubble.Background=index==2?settingsSurface:Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;
+   double h=index==0?222:index==1?365:index==3?GamingDashboard.ExpandedHeight:index==4?324:index==5?224:settingsHeight;
+   double w=index==3?Math.Max(GamingDashboard.ExpandedWidth,IslandChrome.Width):index==2?settingsWidth:IslandChrome.Width;
+   window.Height=Math.Max(window.Height,h+12);
+   bubble.CornerRadius=new CornerRadius(12,12,22,22);
+   var duration=new Duration(TimeSpan.FromMilliseconds(manualSafeMode?0:230));
+   bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,w,duration){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});
+   bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,duration){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});
+  };
   int stabilityStage=0;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
@@ -1692,20 +1708,21 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    if(!expanded){shortcutPinned=false;gamePreviewPinned=false;gamePreviewTimer.Stop();}
    if(expanded&&(stabilityStage>=3||controlCenter!=null))return;
    if(isExpanded==expanded) return;
-   isExpanded=expanded;if(!expanded){ResizeSettingsWindow(false);bubble.Background=Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;}
-   double width=expanded?(selectedTab==2?settingsWidth:480):240, height=expanded?(selectedTab==2?settingsHeight:selectedTab==1?350:260):40;
-   var duration=new Duration(TimeSpan.FromMilliseconds(manualSafeMode||stabilityStage>=2?0:GamingReduced()?120:expanded?360:320));
-   var ease=new System.Windows.Media.Animation.CubicEase { EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut };
-   bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Width,width,duration){EasingFunction=ease});
-   bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.Height,height,duration){EasingFunction=ease});
-   panel.Visibility=expanded?Visibility.Collapsed:Visibility.Visible;tabs.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;dragHeader.Visibility=tabs.Visibility;
-   if(expanded) SelectTab(0);else{settingsPage.Visibility=widgetsPage.Visibility=gamingPage.Visibility=Visibility.Collapsed;}
-   expandedBars.Visibility=trackRow.Visibility=timeline.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
-   volumeRow.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
-   mediaPanel.IsHitTestVisible=expanded;
-   var fade=new System.Windows.Media.Animation.DoubleAnimation(expanded?1:0,new Duration(TimeSpan.FromMilliseconds(220)));
-   fade.Completed+=(_,_)=> { if(!isExpanded) mediaPanel.Visibility=Visibility.Collapsed; };
-   mediaPanel.BeginAnimation(UIElement.OpacityProperty,fade);
+   isExpanded=expanded;
+   panel.Visibility=expanded?Visibility.Collapsed:Visibility.Visible;
+   tabs.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;dragHeader.Visibility=tabs.Visibility;
+   if(expanded){
+    SelectTab(0);mediaPanel.IsHitTestVisible=true;
+    mediaPanel.BeginAnimation(UIElement.OpacityProperty,null);mediaPanel.Opacity=1;
+   }else{
+    settingsPage.Visibility=widgetsPage.Visibility=gamingPage.Visibility=quickPage.Visibility=toolsPage.Visibility=Visibility.Collapsed;
+    expandedBars.Visibility=trackRow.Visibility=timeline.Visibility=mediaPanel.Visibility=volumeRow.Visibility=Visibility.Collapsed;mediaPanel.IsHitTestVisible=false;
+    ResizeSettingsWindow(false);bubble.Background=Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;bubble.CornerRadius=new CornerRadius(24);
+    var duration=new Duration(TimeSpan.FromMilliseconds(manualSafeMode||stabilityStage>=2?0:GamingReduced()?120:250));
+    var ease=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut};
+    bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,IslandChrome.CompactWidth,duration){EasingFunction=ease});
+    bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,40,duration){EasingFunction=ease});
+   }
    foreach(var button in new[]{hide,exit}) {
     if(expanded) { button.Visibility=Visibility.Visible; button.Opacity=0; }
     button.IsHitTestVisible=expanded;
@@ -1757,7 +1774,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   bool pasteMenuOpen=false;
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuOpeningEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=true;collapseTimer.Stop();}),true);
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuClosingEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=false;collapseTimer.Stop();collapseTimer.Start();}),true);
-  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen||shortcutPinned||gamePreviewPinned||hardwareConsentBusy)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
+  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen||shortcutPinned||gamePreviewPinned||hardwareConsentBusy)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin&&!quickPage.IsBusy) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
   window.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape&&isExpanded){shortcutPinned=false;System.Windows.Input.Keyboard.ClearFocus();Expand(false);e.Handled=true;}};
   bubble.MouseEnter+=(_,_)=> { collapseTimer.Stop(); Expand(true); };
   bubble.MouseLeave+=(_,_)=> { collapseTimer.Stop(); collapseTimer.Start(); };
