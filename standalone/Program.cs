@@ -48,15 +48,16 @@ internal static class Program {
  static long OfflineExpires=0;
  static long LicenseExpires=0;
  static bool OwnerAccessGranted=false;
- static bool OwnerAccessCurrent()=>OwnerNavigation.CanShow(OwnerAccessGranted,OfflineLicense,LicenseExpires,DateTimeOffset.UtcNow.ToUnixTimeSeconds())&&!ClockSuspect();
- static long VerifiedWall=0,VerifiedTick=0;
+ static bool OwnerAccessCurrent()=>OwnerNavigation.CanShow(OwnerAccessGranted,OfflineLicense,LicenseExpires,LicenseNow())&&!ClockSuspect();
+ static long VerifiedWall=0,VerifiedTick=0,VerifiedServer=0;
+ static long LicenseNow()=>BetaLicenseClock.EnforcementNow(DateTimeOffset.UtcNow.ToUnixTimeSeconds(),VerifiedServer,Math.Max(0,Environment.TickCount64-VerifiedTick)/1000);
  static bool ClockSuspect()=>VerifiedWall>0&&DateTimeOffset.UtcNow.ToUnixTimeSeconds()+10<VerifiedWall+Math.Max(0,Environment.TickCount64-VerifiedTick)/1000;
- static void MarkVerifiedClock(){VerifiedWall=DateTimeOffset.UtcNow.ToUnixTimeSeconds();VerifiedTick=Environment.TickCount64;}
+ static void MarkVerifiedClock(long server=0){VerifiedWall=DateTimeOffset.UtcNow.ToUnixTimeSeconds();VerifiedTick=Environment.TickCount64;VerifiedServer=server;}
  static void CheckOfflineClock(string cache,byte[] scope){
   var path=cache+".clock";
   var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
   var prior=long.Parse(System.Text.Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(path),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser)),System.Globalization.CultureInfo.InvariantCulture);
-  if(now+10<prior||ClockSuspect())throw new InvalidOperationException("Clock changed. Online verification required.");
+  if(now+10<prior||ClockSuspect())throw new LicenseFeedback(BetaLicenseClock.SyncHelp);
  }
  static void SaveClock(string cache,byte[] scope){
   var path=cache+".clock";
@@ -64,7 +65,7 @@ internal static class Program {
   System.IO.File.WriteAllBytes(path+".tmp",System.Security.Cryptography.ProtectedData.Protect(bytes,scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));
   System.IO.File.Move(path+".tmp",path,true);
  }
- static void ValidateOffline(string json,string publicKey){
+ static long ValidateOffline(string json,string publicKey,long? authenticatedNow=null){
   using var doc=System.Text.Json.JsonDocument.Parse(json);
   var bytes=Convert.FromBase64String(doc.RootElement.GetProperty("payload").GetString()!);
   var sig=Convert.FromBase64String(doc.RootElement.GetProperty("signature").GetString()!);
@@ -73,29 +74,32 @@ internal static class Program {
   if(!rsa.VerifyData(bytes,sig,System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.RSASignaturePadding.Pkcs1))throw new InvalidOperationException("Invalid offline signature");
   using var payload=System.Text.Json.JsonDocument.Parse(bytes);var p=payload.RootElement;
   var device=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(publicKey))).ToLowerInvariant();
-  long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),issued=p.GetProperty("issuedAt").GetInt64(),expires=p.GetProperty("expiresAt").GetInt64();
-  if(p.GetProperty("version").GetInt32()!=1||p.GetProperty("audience").GetString()!="EclipseIsland"||p.GetProperty("device").GetString()!=device||issued>now||expires<=now||expires-issued>86400)throw new InvalidOperationException("Offline authorization expired or invalid");
+  long now=authenticatedNow??DateTimeOffset.UtcNow.ToUnixTimeSeconds(),issued=p.GetProperty("issuedAt").GetInt64(),expires=p.GetProperty("expiresAt").GetInt64();
+  if(p.GetProperty("version").GetInt32()!=1||p.GetProperty("audience").GetString()!="EclipseIsland"||p.GetProperty("device").GetString()!=device||!BetaLicenseClock.ValidPeriod(issued,expires,now))throw new LicenseFeedback("Signed offline authorization expired or invalid. Verify online; check Windows date and time.");
   var nonce=System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
   using var deviceRsa=System.Security.Cryptography.RSA.Create();deviceRsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKey),out _);
   if(!deviceRsa.VerifyData(nonce,DeviceIdentity.SignChallenge(nonce),System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.RSASignaturePadding.Pkcs1))throw new InvalidOperationException("Device proof failed");
-  OfflineExpires=expires;
+  OfflineExpires=expires;return issued;
  }
  static async System.Threading.Tasks.Task VerifyDeviceLicense(string licensePath,string entered="",string username=""){
     OwnerAccessGranted=false;
     var scope=System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1");
     string license=entered;
-    if(string.IsNullOrEmpty(license)){if(!System.IO.File.Exists(licensePath)){throw new InvalidOperationException("Enter your individual beta license.");}var clear=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(licensePath),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);try{license=System.Text.Encoding.UTF8.GetString(clear);}finally{Array.Clear(clear,0,clear.Length);}}
-    if(!System.Text.RegularExpressions.Regex.IsMatch(license,@"\A[a-f0-9]{64}\z")){throw new InvalidOperationException("Invalid license format.");}
-    var publicKey=await System.Threading.Tasks.Task.Run(()=>Convert.ToBase64String(DeviceIdentity.ExportPublicKey()));
-    var cache=licensePath+".offline";OfflineLicense=false;OfflineExpires=0;LicenseExpires=0;
+    if(string.IsNullOrEmpty(license)){if(!System.IO.File.Exists(licensePath)){throw new LicenseFeedback("Enter your individual beta license.");}var clear=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(licensePath),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);try{license=System.Text.Encoding.UTF8.GetString(clear);}finally{Array.Clear(clear,0,clear.Length);}}
+    if(!System.Text.RegularExpressions.Regex.IsMatch(license,@"\A[a-f0-9]{64}\z")){throw new LicenseFeedback("Invalid license format. Enter the full 64-character key provided by your beta administrator.");}
+    string publicKey;try{publicKey=await System.Threading.Tasks.Task.Run(()=>Convert.ToBase64String(DeviceIdentity.ExportPublicKey()));}catch{throw new LicenseFeedback("Secure device identity could not initialize. Check TPM availability and contact support.");}
+    var cache=licensePath+".offline";
+    // Existing authorization remains bounded while an online request is pending.
     try{
     using var handler=new System.Net.Http.HttpClientHandler{AllowAutoRedirect=false};
     using var client=new System.Net.Http.HttpClient(handler){Timeout=TimeSpan.FromSeconds(15)};
     const string server="https://eclipse-licensing.monzterrocks.workers.dev";
+    long? serverTime=null;
     async System.Threading.Tasks.Task<System.Text.Json.JsonDocument> Post(string route,object payload){
      using var content=new System.Net.Http.StringContent(System.Text.Json.JsonSerializer.Serialize(payload),System.Text.Encoding.UTF8,"application/json");
      using var response=await client.PostAsync(server+route,content);
      response.EnsureSuccessStatusCode();
+     serverTime=response.Headers.Date?.ToUnixTimeSeconds();
      return System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
     using var challenge=await Post("/challenge",new{license,publicKey,username});
@@ -106,15 +110,20 @@ internal static class Program {
     using var result=await Post("/activate",new{id,signature});
     if(!result.RootElement.GetProperty("active").GetBoolean())throw new InvalidOperationException();
     long serverExpiry=result.RootElement.GetProperty("expiresAt").GetInt64();
-    if(!string.IsNullOrEmpty(entered)){System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(licensePath)!);var clear=System.Text.Encoding.UTF8.GetBytes(license);try{System.IO.File.WriteAllBytes(licensePath,System.Security.Cryptography.ProtectedData.Protect(clear,scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));}finally{Array.Clear(clear,0,clear.Length);}}
+    long trustedNow=BetaLicenseClock.OnlineNow(DateTimeOffset.UtcNow.ToUnixTimeSeconds(),serverTime);
+    if(serverExpiry<=trustedNow)throw new LicenseFeedback("This license has expired. Ask your beta administrator to renew it.");
+    OfflineExpires=0;
     if(System.IO.File.Exists(cache))System.IO.File.Delete(cache);
     if(result.RootElement.TryGetProperty("offlineAuthorization",out var auth)){
-     var json=auth.GetRawText();ValidateOffline(json,publicKey);
-     System.IO.File.WriteAllBytes(cache,System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes(json),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));
+     var json=auth.GetRawText();long issued=ValidateOffline(json,publicKey,trustedNow);
+     if(BetaLicenseClock.CacheSafe(DateTimeOffset.UtcNow.ToUnixTimeSeconds(),trustedNow,issued)){System.IO.File.WriteAllBytes(cache,System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes(json),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));SaveClock(cache,scope);}
+     else OfflineExpires=0; // Clock behind server: online use only until synced.
     }
-    LicenseExpires=serverExpiry;MarkVerifiedClock();SaveClock(cache,scope);
-    OwnerAccessGranted=OwnerNavigation.FromVerifiedResponse(result.RootElement,serverExpiry,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    if(!string.IsNullOrEmpty(entered)){System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(licensePath)!);var clear=System.Text.Encoding.UTF8.GetBytes(license);try{System.IO.File.WriteAllBytes(licensePath,System.Security.Cryptography.ProtectedData.Protect(clear,scope,System.Security.Cryptography.DataProtectionScope.CurrentUser));}finally{Array.Clear(clear,0,clear.Length);}}
+    OfflineLicense=false;LicenseExpires=serverExpiry;MarkVerifiedClock(trustedNow);
+    OwnerAccessGranted=OwnerNavigation.FromVerifiedResponse(result.RootElement,serverExpiry,LicenseNow());
     }catch(Exception ex) when(string.IsNullOrEmpty(entered)&&(ex is System.Threading.Tasks.TaskCanceledException||ex is System.Net.Http.HttpRequestException h&&h.StatusCode==null&&h.HttpRequestError is System.Net.Http.HttpRequestError.NameResolutionError or System.Net.Http.HttpRequestError.ConnectionError)){
+     if(!System.IO.File.Exists(cache))throw new LicenseFeedback("Online verification required. Connect to the internet and sync Windows time.");
      CheckOfflineClock(cache,scope);
      var bytes=System.Security.Cryptography.ProtectedData.Unprotect(System.IO.File.ReadAllBytes(cache),scope,System.Security.Cryptography.DataProtectionScope.CurrentUser);
      ValidateOffline(System.Text.Encoding.UTF8.GetString(bytes),publicKey);OfflineLicense=true;LicenseExpires=0;MarkVerifiedClock();SaveClock(cache,scope);
@@ -125,8 +134,8 @@ internal static class Program {
   bool newTester=!System.IO.File.Exists(path)&&!System.IO.File.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!,"settings.json"));
   var gate=new Window{Title="Eclipse Island | Activation",Width=490,Height=newTester?710:620,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,Foreground=Brushes.White};
   var shell=new Border{CornerRadius=new CornerRadius(26),BorderThickness=new Thickness(1),BorderBrush=new SolidColorBrush(Color.FromRgb(57,53,75)),Background=new LinearGradientBrush(Color.FromRgb(35,30,52),Color.FromRgb(14,15,21),90)};
-  gate.Content=shell;
-  var body=new StackPanel{Margin=new Thickness(32)};shell.Child=body;
+  gate.Content=shell;gate.MaxHeight=SystemParameters.WorkArea.Height;
+  var body=new StackPanel{Margin=new Thickness(32)};shell.Child=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
   var header=new DockPanel{Margin=new Thickness(0,0,0,20)};
   var close=new TextBlock{Text="×",FontSize=23,Foreground=Brushes.Silver,Cursor=System.Windows.Input.Cursors.Hand};DockPanel.SetDock(close,Dock.Right);header.Children.Add(close);close.MouseLeftButtonUp+=(_,_)=>gate.Close();
   header.Children.Add(new TextBlock{Text="E C L I P S E   /   I S L A N D",FontSize=11,Foreground=new SolidColorBrush(Color.FromRgb(180,169,242)),VerticalAlignment=VerticalAlignment.Center});body.Children.Add(header);
@@ -161,14 +170,14 @@ internal static class Program {
    return button;
   }
   var activate=GateButton("Activate / verify license",true);body.Children.Add(activate);
+  var sync=GateButton("Open Windows Date & time",false);sync.Margin=new Thickness(0,6,0,0);sync.Visibility=Visibility.Collapsed;body.Children.Add(sync);sync.Click+=(_,_)=>{try{BetaLicenseClock.OpenTimeSettings();status.Text="In Date & time click Sync now, then return and verify again.";}catch{status.Text=BetaLicenseClock.SyncHelp;}};
   var quit=GateButton("Exit Eclipse",false);quit.Margin=new Thickness(0,8,0,0);body.Children.Add(quit);quit.Click+=(_,_)=>gate.Close();
   bool busy=false,closed=false;gate.Closed+=(_,_)=>closed=true;
   async System.Threading.Tasks.Task Check(){
    if(busy||closed)return;busy=true;activate.IsEnabled=false;input.IsEnabled=false;status.Text="Verifying securely…";
    string entered=input.Password.Trim();input.Clear();
    try{var username=usernameInput.Text.Trim();if(username.Length>0&&!System.Text.RegularExpressions.Regex.IsMatch(username,@"\A[a-zA-Z0-9_.-]{3,32}\z")){status.Text="Use 3–32 letters, numbers, periods, underscores or hyphens.";return;}await VerifyDeviceLicense(path,entered,username);if(!closed){InitialReportingConsent=newTester&&firstReportConsent.IsChecked==true;gate.DialogResult=true;}}
-   catch(System.Net.Http.HttpRequestException ex){status.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected. Check expiration, revocation or device binding.":ex.StatusCode.HasValue?"License service returned HTTP "+(int)ex.StatusCode.Value+". Retry or contact support.":"Cannot reach licensing service. Check your connection.";}
-   catch(Exception ex){status.Text=ex is InvalidOperationException&&ex.Message=="Enter your individual beta license."?ex.Message:"Verification failed. Check your license, connection and TPM.";}
+   catch(Exception ex){status.Text=BetaLicenseClock.Error(ex);sync.Visibility=status.Text.Contains("time",StringComparison.OrdinalIgnoreCase)?Visibility.Visible:Visibility.Collapsed;if(!closed)input.Password=entered;}
    finally{busy=false;activate.IsEnabled=true;input.IsEnabled=true;}
   }
   activate.Click+=async (_,_)=>await Check();
@@ -179,6 +188,9 @@ internal static class Program {
   return gate.ShowDialog()==true;
  }
  [STAThread] static void Main(string[] args) {
+  if(args.Length==2&&args[0]=="--pawnio-verify-download"){try{System.IO.File.WriteAllText(args[1],PawnIoSetup.VerifyDownloadOnlyAsync().GetAwaiter().GetResult());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+  if(args.Length==2&&args[0]=="--beta48-policy-test"){try{System.IO.File.WriteAllText(args[1],Beta48Policy.SelfTest()+"\n"+PawnIoSetup.SelfTest()+"\n"+WidgetLayout.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+  if(args.Length>0&&args[0]=="--fps-sensor-helper"){Environment.ExitCode=args.Length==5?FpsAccessSession.Worker(args[1],args[2],args[3],args[4]):2;return;}
   if(args.Length>0&&args[0]=="--cpu-sensor-helper"){Environment.ExitCode=args.Length==3?SensorAccessSession.Worker(args[1],args[2]):2;return;}
   if(args.Length==2&&args[0]=="--owner-navigation-test"){try{System.IO.File.WriteAllText(args[1],OwnerNavigation.SelfTest()+"\n"+OwnerEmbeddedPanel.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--beta-reporting-test"){try{System.IO.File.WriteAllText(args[1],BetaReportSender.SelfTest()+"\n"+LicensedReportTransport.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -422,7 +434,7 @@ internal static class Program {
 
   using var spotifyConnect=new SpotifyConnectVolume();
   var spotifyAudio=new SpotifyAudioEngine();
-  bool allowWindowsSpotify=false;
+  bool allowWindowsSpotify=true;
   SpotifyAudioEngine.Request? directRequest=null;string? directDevice=null;bool directBusy=false;long lastDirectDispatch=-10000;bool directRelease=false;
   var audioSnapshot=new SpotifyAudioEngine.Snapshot(0,0,false,0);
   var volumeRoute=SpotifyAudioEngine.Route.None;
@@ -471,7 +483,7 @@ internal static class Program {
    if(volumeRoute!=SpotifyAudioEngine.Route.Windows||!SpotifyAudioEngine.IsFresh(request,Environment.TickCount64))return;
    nativeWriteBusy=true;
    try{
-    int written=await System.Threading.Tasks.Task.Run(()=>spotifyAudio.Write(request.Value,()=>!bridge.Read(out double ignored)&&!spotifyConnect.Configured&&allowWindowsSpotify&&SpotifyAudioEngine.IsFresh(request,Environment.TickCount64)));
+    int written=await System.Threading.Tasks.Task.Run(()=>spotifyAudio.Write(request.Value,()=>!bridge.Read(out double ignored)&&spotifyConnect.Current==null&&allowWindowsSpotify&&nativeKind!=SpotifyMediaSelection.Kind.NamedSpotify&&SpotifyAudioEngine.IsFresh(request,Environment.TickCount64)));
     if(written==0&&volumeRoute==SpotifyAudioEngine.Route.Windows){volumeUntil=DateTime.MinValue;volumeText.Text="Waiting for Spotify";}
    }finally{nativeWriteBusy=false;}
   };
@@ -486,7 +498,7 @@ internal static class Program {
     if(spotifyConnect.Current is not SpotifyConnectVolume.Device target){UpdateVolumeUI();return;}
     directRequest=new(value,Environment.TickCount64);directDevice=target.Id;
    }else if(volumeRoute==SpotifyAudioEngine.Route.Windows){
-    if(bridge.Read(out double ignored)||spotifyConnect.Configured||!allowWindowsSpotify){UpdateVolumeUI();return;}
+    if(bridge.Read(out double ignored)||spotifyConnect.Current!=null||!allowWindowsSpotify||nativeKind==SpotifyMediaSelection.Kind.NamedSpotify){UpdateVolumeUI();return;}
     queuedVolume=new(value,Environment.TickCount64);
    }else return;
    volumeText.Text=(volumeRoute==SpotifyAudioEngine.Route.Windows?(audioSnapshot.Muted?"Muted":"Windows"):"Spotify")+$" · {volume.Value:0}%";
@@ -604,7 +616,7 @@ internal static class Program {
   var readinessSummary=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,5),Text="Automatic setup checks pending…"};
   Border SettingsCard(UIElement child)=>new Border{Background=settingsCard,BorderBrush=settingsEdge,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=new Thickness(0,0,0,10),Child=child};
   TextBlock SettingsHeading(string label)=>new TextBlock{Text=label,FontSize=16,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,Margin=new Thickness(0,4,0,10),TextWrapping=TextWrapping.Wrap};
-  var readinessPanel=new StackPanel();
+  var readinessPanel=new StackPanel();bool hardwareConsentBusy=false;
   var diagnostics=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,9),Text="Checking local readiness…"};
   readinessPanel.Children.Add(diagnostics);
   var readinessGrid=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};
@@ -617,6 +629,8 @@ internal static class Program {
   readinessPanel.Children.Add(readinessGrid);
   void ReadinessValue(TextBlock tile,string value,bool ok){tile.Text=value;tile.Foreground=ok?new SolidColorBrush(Color.FromRgb(133,224,176)):new SolidColorBrush(Color.FromRgb(247,193,117));}
   var checkAccess=new Button{Content="Run compatibility checks",Margin=new Thickness(0,4,0,4)};Round(checkAccess);checkAccess.Width=210;checkAccess.HorizontalAlignment=HorizontalAlignment.Left;readinessPanel.Children.Add(checkAccess);
+  var installDriver=new Button{Content="Set up signed PawnIO driver",Width=235,Margin=new Thickness(0,4,0,4),Visibility=Visibility.Collapsed,HorizontalAlignment=HorizontalAlignment.Left};Round(installDriver);readinessPanel.Children.Add(installDriver);
+  var driverFeedback=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};readinessPanel.Children.Add(driverFeedback);
   async System.Threading.Tasks.Task CheckAccess(){
    if(!checkAccess.IsEnabled)return;
    checkAccess.IsEnabled=false;checkAccess.Content="Checking…";diagnostics.Text=readinessSummary.Text="Checking local permissions and compatibility…";
@@ -641,13 +655,13 @@ internal static class Program {
     ReadinessValue(accessDisk,report.target+" · "+report.write,report.write=="Available");
     ReadinessValue(accessAudio,report.audio,report.audio=="Available");
     ReadinessValue(accessGpu,tier==0?"Software rendering":"Hardware tier "+tier,tier>0);
-    accessCpu.Text=report.driver;accessCpu.Foreground=Brushes.White;
+    accessCpu.Text=report.driver;accessCpu.Foreground=Brushes.White;installDriver.Visibility=report.driver.StartsWith("PawnIO not detected",StringComparison.Ordinal)||report.driver.StartsWith("Update PawnIO",StringComparison.Ordinal)?Visibility.Visible:Visibility.Collapsed;if(installDriver.Visibility==Visibility.Visible){readinessSummary.Text+=" Optional CPU driver setup available in Permissions.";diagnostics.Text=readinessSummary.Text;}
    }catch{diagnostics.Text=readinessSummary.Text="Some setup checks could not complete.";}
    finally{checkAccess.Content="Run compatibility checks";checkAccess.IsEnabled=true;}
   }
   checkAccess.Click+=async (_,_)=>await CheckAccess();
   Option("autoCompatibility","Run setup checks automatically",readinessPanel);
-  allowWindowsSpotify=prefs.TryGetValue("spotifyWindowsFallback",out bool allowFallback)&&allowFallback;
+  allowWindowsSpotify=!prefs.TryGetValue("spotifyWindowsFallback",out bool allowFallback)||allowFallback;
   var spotifySection=new StackPanel();
   spotifySection.Children.Add(SettingsHeading("Spotify volume"));
   spotifySection.Children.Add(new TextBlock{Text="Control Spotify directly with an existing bridge or an authorized Premium account. Direct control does not use the Windows mixer.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)});
@@ -674,7 +688,7 @@ internal static class Program {
    try{bridgeFeedback.Text=await bridge.UpdateExtensionAsync();}finally{bridgeUpdate.IsEnabled=true;}
   };
   spotifySection.Children.Add(new Expander{Header="Advanced connection settings",Foreground=Brushes.Silver,Content=spotifyAdvanced,Margin=new Thickness(0,5,0,5)});
-  var mixerOption=new CheckBox{Content="Allow Windows app-volume fallback when not connected",Foreground=Brushes.White,IsChecked=allowWindowsSpotify,Margin=new Thickness(0,8,0,4)};
+  var mixerOption=new CheckBox{Content="Use local Spotify app volume when direct control is unavailable (Free & Premium)",Foreground=Brushes.White,IsChecked=allowWindowsSpotify,Margin=new Thickness(0,8,0,4)};
   mixerOption.Click+=(_,_)=>{allowWindowsSpotify=mixerOption.IsChecked==true;prefs["spotifyWindowsFallback"]=allowWindowsSpotify;queuedVolume=null;SavePrefs();UpdateVolumeUI();};
   spotifySection.Children.Add(mixerOption);
   compatibility.Children.Add(SettingsCard(spotifySection));
@@ -683,7 +697,7 @@ internal static class Program {
   compatibility.Children.Add(SettingsCard(readinessPanel));
   bool spotifySetupBusy=false;
   async System.Threading.Tasks.Task ConnectSpotifyQuickOrSettings(bool quick){
-   if(spotifySetupBusy)return;spotifySetupBusy=true;queuedVolume=null;directRequest=null;allowWindowsSpotify=false;mixerOption.IsChecked=false;prefs["spotifyWindowsFallback"]=false;SavePrefs();connectQuick.IsEnabled=connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;spotifyStatus.Text="Opening Spotify permission request…";connectQuick.Content="Connecting…";
+   if(spotifySetupBusy)return;spotifySetupBusy=true;queuedVolume=null;directRequest=null;connectQuick.IsEnabled=connectSpotify.IsEnabled=disconnectSpotify.IsEnabled=false;spotifyStatus.Text="Opening Spotify permission request…";connectQuick.Content="Connecting…";
    try{await spotifyConnect.ConnectAsync(quick?SpotifyConnectVolume.DefaultClientId:idField.Text,quick?Environment.MachineName:deviceField.Text);if(spotifyConnect.Configured)await spotifyConnect.PollAsync();}
    finally{spotifySetupBusy=false;connectQuick.Content=spotifyConnect.Configured?"Connected":"Connect Spotify";connectQuick.IsEnabled=connectSpotify.IsEnabled=true;disconnectSpotify.IsEnabled=spotifyConnect.Configured;spotifyStatus.Text=spotifyConnect.Status;UpdateVolumeUI();}
   }
@@ -709,14 +723,14 @@ internal static class Program {
      nextSpotifyDetect=DateTime.UtcNow.AddSeconds(8);
      spotifyDesktopDetected=await System.Threading.Tasks.Task.Run(SpotifyAudioEngine.DesktopRunning);
     }
-    connectQuick.Visibility=(!directConnected||spotifyConnect.NeedsAuthorization)&&!bridgeConnected&&(spotifyDesktopDetected||audioSnapshot.Count>0)&&SpotifyConnectVolume.ValidClientId(SpotifyConnectVolume.DefaultClientId)?Visibility.Visible:Visibility.Collapsed;
+    connectQuick.Visibility=(!directConnected||spotifyConnect.NeedsAuthorization)&&!bridgeConnected&&!(allowWindowsSpotify&&audioSnapshot.Count>0)&&(spotifyDesktopDetected||audioSnapshot.Count>0)&&SpotifyConnectVolume.ValidClientId(SpotifyConnectVolume.DefaultClientId)?Visibility.Visible:Visibility.Collapsed;
     connectQuick.Content=spotifyConnect.NeedsAuthorization?"Reconnect":"Connect Spotify";
     // Prefer the local bridge (no network quota or Spotify restart). The saved
     // official account remains ready as an independent direct fallback.
     if(directConnected&&!bridgeConnected&&relevant&&!directBusy&&directRequest==null)await spotifyConnect.PollAsync();
     if(compatibility.IsVisible){
      bridgeUpdate.Visibility=bridge.HasInstalledExtension?Visibility.Visible:Visibility.Collapsed;
-     spotifyRouteLabel.Text=bridgeConnected?"Spicetify bridge · connected":directConnected&&spotifyConnect.Current!=null?"Spotify Connect · connected":directConnected?"Spotify Connect · "+(spotifyConnect.NeedsAuthorization?"reconnect required":"waiting for device"):allowWindowsSpotify&&audioSnapshot.Count>0?"Windows app-volume fallback":"No direct volume connection";
+     spotifyRouteLabel.Text=bridgeConnected?"Spicetify bridge · connected":directConnected&&spotifyConnect.Current!=null?"Spotify Connect · connected":allowWindowsSpotify&&audioSnapshot.Count>0?"Local Spotify volume · Free & Premium":directConnected?"Spotify Connect · "+(spotifyConnect.NeedsAuthorization?"reconnect required":"waiting for device"):"No local Spotify session";
      spotifyStatus.Text=spotifyConnect.Status+" · "+bridge.Status+(spotifyDesktopDetected?" · Spotify desktop detected.":"");
     }
     if(volumeRow.IsVisible)UpdateVolumeUI();
@@ -764,7 +778,7 @@ internal static class Program {
   var downloadButton=new Button{Content="Download update",Visibility=Visibility.Collapsed};Round(downloadButton);downloadButton.Width=190;settingsPage.Children.Add(downloadButton);
   string? readyPath=null;string? readyHash=null;string? readyTarget=null;Version? readyVersion=null;Func<System.Threading.Tasks.Task<bool>>? stopSensorForUpdate=null;
   bool installing=false;
-  installButton.Click+=async (_,_)=>{if(installing)return;installing=true;try{if(readyPath==null||readyHash==null||readyTarget==null||readyVersion==null)return;if(stopSensorForUpdate!=null&&!await stopSensorForUpdate()){updateStatus.Text="Waiting for CPU sensor helper to stop. Try again.";return;}using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var runningVersion=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version!;var selected=PermanentUpdateTarget.Select(Environment.ProcessPath!,runningVersion,installFolder);if(!string.Equals(selected.Path,readyTarget,StringComparison.OrdinalIgnoreCase)||!PermanentUpdateTarget.Eligible(readyVersion,runningVersion,selected.Version)){updateStatus.Text="Installation location or version changed. Check again.";readyPath=null;readyHash=null;readyTarget=null;readyVersion=null;installButton.Visibility=Visibility.Collapsed;return;}var target=readyTarget;var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}finally{installing=false;}};
+  installButton.Click+=async (_,_)=>{if(installing)return;installing=true;try{if(readyPath==null||readyHash==null||readyTarget==null||readyVersion==null)return;if(stopSensorForUpdate!=null&&!await stopSensorForUpdate()){updateStatus.Text="Waiting for sensor helpers to stop. Try again.";return;}using(var f=System.IO.File.OpenRead(readyPath)){if(!string.Equals(Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)),readyHash,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Downloaded file changed");}var runningVersion=System.Reflection.Assembly.GetExecutingAssembly().GetName().Version!;var selected=PermanentUpdateTarget.Select(Environment.ProcessPath!,runningVersion,installFolder);if(!string.Equals(selected.Path,readyTarget,StringComparison.OrdinalIgnoreCase)||!PermanentUpdateTarget.Eligible(readyVersion,runningVersion,selected.Version)){updateStatus.Text="Installation location or version changed. Check again.";readyPath=null;readyHash=null;readyTarget=null;readyVersion=null;installButton.Visibility=Visibility.Collapsed;return;}var target=readyTarget;var start=new System.Diagnostics.ProcessStartInfo(readyPath){UseShellExecute=false};start.ArgumentList.Add("--apply-update");start.ArgumentList.Add(target);start.ArgumentList.Add(Environment.ProcessId.ToString());System.Diagnostics.Process.Start(start);app.Shutdown();}catch(Exception){updateStatus.Text="Installation could not start.";}finally{installing=false;}};
   bool checkingUpdate=false;
   async System.Threading.Tasks.Task CheckUpdate(bool manualDownload=false){
    if(checkingUpdate||installing||readyPath!=null)return;checkingUpdate=true;updateButton.IsEnabled=false;updateStatus.Text="Checking signed beta releases…";
@@ -865,7 +879,7 @@ internal static class Program {
    if(permanentLaunchRequested||installing||checkingUpdate||readyPath!=null)return;
    installing=true;migrateButton.IsEnabled=false;
    try{var result=await System.Threading.Tasks.Task.Run(()=>PermanentInstaller.Prepare(Environment.ProcessPath!,installFolder));
-    if(result.LaunchPath!=null&&stopSensorForUpdate!=null&&!await stopSensorForUpdate()){installInfo.Text="Close the CPU sensor helper before restarting.";return;}
+    if(result.LaunchPath!=null&&stopSensorForUpdate!=null&&!await stopSensorForUpdate()){installInfo.Text="Close sensor helpers before restarting.";return;}
     if(LaunchPermanent(result)){app.Shutdown();return;}installInfo.Text=permanentInstallStatus;
    }catch{installInfo.Text="Installation failed. Existing files were not replaced.";}finally{installing=false;migrateButton.IsEnabled=true;}
   };
@@ -1028,7 +1042,7 @@ internal static class Program {
   security.Children.Add(new TextBlock{Text="Device licensing · required",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,6)});
   var deviceStatus=new TextBlock{Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified at startup.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap};security.Children.Add(deviceStatus);
   var licenseCountdown=new TextBlock{Foreground=Brushes.White,FontSize=15,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,4)};security.Children.Add(licenseCountdown);
-  string Remaining(long expiry){if(expiry<=0)return "Not available";var seconds=Math.Max(0,expiry-DateTimeOffset.UtcNow.ToUnixTimeSeconds());if(seconds==0)return "Expired";var t=TimeSpan.FromSeconds(seconds);return $"{t.Days}d {t.Hours:00}h {t.Minutes:00}m {t.Seconds:00}s";}
+  string Remaining(long expiry){if(expiry<=0)return "Not available";var seconds=Math.Max(0,expiry-LicenseNow());if(seconds==0)return "Expired";var t=TimeSpan.FromSeconds(seconds);return $"{t.Days}d {t.Hours:00}h {t.Minutes:00}m {t.Seconds:00}s";}
   void RefreshLicenseCountdown(){licenseCountdown.Foreground=(LicenseExpires>0&&LicenseExpires-DateTimeOffset.UtcNow.ToUnixTimeSeconds()<86400)||(OfflineLicense&&OfflineExpires-DateTimeOffset.UtcNow.ToUnixTimeSeconds()<3600)?Brushes.Orange:Brushes.White;licenseCountdown.Text="License remaining: "+(LicenseExpires>0?Remaining(LicenseExpires):"Verify online for full expiry")+"\nOffline authorization: "+Remaining(OfflineExpires);}
   RefreshLicenseCountdown();
   var countdownTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};countdownTimer.Tick+=(_,_)=>{if(licenseCountdown.IsVisible)RefreshLicenseCountdown();};window.Loaded+=(_,_)=>countdownTimer.Start();window.Closed+=(_,_)=>countdownTimer.Stop();
@@ -1047,15 +1061,14 @@ internal static class Program {
    try{
     await VerifyDeviceLicense(licensePath,entered);
     deviceStatus.Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified online. Device signature accepted. License enforcement is active.\nLast verified: "+DateTime.Now.ToString("g");
-   }catch(System.Net.Http.HttpRequestException ex){deviceStatus.Text=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"License rejected: check expiration, revocation or device binding.":"License service unavailable or request rejected. Verification not confirmed.";}
-   catch{deviceStatus.Text="License verification failed. Check TPM availability and try again.";}
+   }catch(Exception ex){deviceStatus.Text=BetaLicenseClock.Error(ex);MessageBox.Show(deviceStatus.Text+"\nEclipse will close. Reopen to verify your license.","License verification required",MessageBoxButton.OK,MessageBoxImage.Warning);app.Shutdown();}
    finally{licenseBusy=false;activateLicense.IsEnabled=true;refreshOwnerVisibility?.Invoke();}
   }
   activateLicense.Click+=async (_,_)=>{var entered=licenseInput.Password.Trim();licenseInput.Clear();await VerifyLicense(entered);};
   if(!Array.Exists(args,a=>a=="--smoke-test")){
    var licenseTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(30)};
    licenseTimer.Tick+=async (_,_)=>{if(licenseBusy)return;licenseBusy=true;try{await VerifyDeviceLicense(licensePath);deviceStatus.Text=OfflineLicense?"Offline authorization valid until "+DateTimeOffset.FromUnixTimeSeconds(OfflineExpires).LocalDateTime.ToString("g"):"License verified online. Last verified: "+DateTime.Now.ToString("g");}catch{app.Shutdown();}finally{licenseBusy=false;refreshOwnerVisibility?.Invoke();}};
-   var expiryTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};expiryTimer.Tick+=(_,_)=>{long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();if(ClockSuspect()||(OfflineLicense&&now>=OfflineExpires)||(LicenseExpires>0&&now>=LicenseExpires)){app.Shutdown();return;}if(!licenseBusy&&OfflineLicense){try{SaveClock(licensePath+".offline",System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1"));}catch{app.Shutdown();}}};
+   var expiryTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};expiryTimer.Tick+=(_,_)=>{long now=LicenseNow();if(ClockSuspect()||(OfflineLicense&&now>=OfflineExpires)||(LicenseExpires>0&&now>=LicenseExpires)){app.Shutdown();return;}if(!licenseBusy&&OfflineLicense){try{SaveClock(licensePath+".offline",System.Text.Encoding.UTF8.GetBytes("EclipseIsland.License.v1"));}catch{app.Shutdown();}}};
    window.Loaded+=(_,_)=>{licenseTimer.Start();expiryTimer.Start();};window.Closed+=(_,_)=>expiryTimer.Stop();
    window.Closed+=(_,_)=>licenseTimer.Stop();
   }
@@ -1318,15 +1331,57 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   window.Loaded+=(_,_)=>{if(Enabled("autoWeather")&&!Array.Exists(args,a=>a=="--smoke-test"))weatherTimer.Start();};
 
   var widgetsPage=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(12,4,12,8)};
-  var clockLabel=new TextBlock{Foreground=Brushes.White,FontSize=26,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(clockLabel);
-  var dateLabel=new TextBlock{Foreground=Brushes.Silver,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center};widgetsPage.Children.Add(dateLabel);var calendar=new StackPanel{Width=350,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,8,0,0)};
+  var clockLabel=new TextBlock{Foreground=Brushes.White,FontSize=24,HorizontalAlignment=HorizontalAlignment.Center};
+  var widgetGrid=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,4,0,0)};widgetsPage.Children.Add(widgetGrid);
+  var widgetManage=new Button{Content="Customize widgets",Height=28,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,6,0,0)};Round(widgetManage);widgetsPage.Children.Add(widgetManage);widgetManage.Click+=(_,_)=>{ShowSection(4);OpenControlCenter();};
+  var widgetCalendar=new StackPanel{Visibility=Visibility.Collapsed};widgetsPage.Children.Add(widgetCalendar);
+  var widgetBack=new Button{Content="‹ All widgets",Height=25,HorizontalAlignment=HorizontalAlignment.Left};Round(widgetBack);widgetCalendar.Children.Add(widgetBack);widgetCalendar.Children.Add(clockLabel);
+  var dateLabel=new TextBlock{Foreground=Brushes.Silver,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center};widgetCalendar.Children.Add(dateLabel);var calendar=new StackPanel{Width=350,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,8,0,0)};
   var monthLabel=new TextBlock{Foreground=Brushes.White,FontSize=16,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,0,0,6)};calendar.Children.Add(monthLabel);
-  var days=new System.Windows.Controls.Primitives.UniformGrid{Columns=7};calendar.Children.Add(days);widgetsPage.Children.Add(calendar);
+  var days=new System.Windows.Controls.Primitives.UniformGrid{Columns=7};calendar.Children.Add(days);widgetCalendar.Children.Add(calendar);
   void RefreshCalendar(){var today=DateTime.Today;monthLabel.Text=today.ToString("MMMM yyyy");days.Children.Clear();
    foreach(var name in new[]{"Su","Mo","Tu","We","Th","Fr","Sa"})days.Children.Add(new TextBlock{Text=name,Foreground=Brushes.Silver,FontSize=12,TextAlignment=TextAlignment.Center,Height=24});
    var firstDay=new DateTime(today.Year,today.Month,1);for(int i=0;i<(int)firstDay.DayOfWeek;i++)days.Children.Add(new Border());
-   for(int d=1;d<=DateTime.DaysInMonth(today.Year,today.Month);d++)days.Children.Add(new Border{Height=30,Margin=new Thickness(3,1,3,1),CornerRadius=new CornerRadius(8),Background=d==today.Day?new SolidColorBrush(Color.FromRgb(65,85,110)):Brushes.Transparent,Child=new TextBlock{Text=d.ToString(),Foreground=Brushes.White,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}});}
+   for(int d=1;d<=DateTime.DaysInMonth(today.Year,today.Month);d++)days.Children.Add(new Border{Height=25,Margin=new Thickness(3,1,3,1),CornerRadius=new CornerRadius(8),Background=d==today.Day?new SolidColorBrush(Color.FromRgb(65,85,110)):Brushes.Transparent,Child=new TextBlock{Text=d.ToString(),Foreground=Brushes.White,FontSize=14,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}});}
   RefreshCalendar();
+  var widgetCards=new Dictionary<string,Button>();
+  var widgetNames=new Dictionary<string,string>{{"clock","Clock & calendar"},{"music","Now playing"},{"gaming","PC & gaming"},{"weather","Weather"},{"controls","Control Center"},{"updates","Updates"}};
+  Action<int>? navigateWidget=null;
+  void OpenCalendar(){RefreshCalendar();clockLabel.Text=DateTime.Now.ToString("h:mm tt");dateLabel.Text=DateTime.Now.ToString("dddd, MMMM d");widgetGrid.Visibility=widgetManage.Visibility=Visibility.Collapsed;widgetCalendar.Visibility=Visibility.Visible;}
+  void OpenWidgetHub(){widgetCalendar.Visibility=Visibility.Collapsed;widgetGrid.Visibility=widgetManage.Visibility=Visibility.Visible;}
+  widgetBack.Click+=(_,_)=>OpenWidgetHub();
+  TextBlock Tile(string id,string value,string detail,Action action,TextBlock? bound=null){
+   var body=new StackPanel{HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(10,6,10,5)};
+   body.Children.Add(new TextBlock{Text=widgetNames[id],FontSize=11,FontWeight=FontWeights.SemiBold,Foreground=accent,TextTrimming=TextTrimming.CharacterEllipsis});
+   var main=new TextBlock{Text=value,FontSize=14,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,3,0,2)};body.Children.Add(main);
+   if(bound!=null)main.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Text"){Source=bound});
+   body.Children.Add(new TextBlock{Text=detail,FontSize=10,Foreground=Brushes.Silver,TextTrimming=TextTrimming.CharacterEllipsis});
+   var b=new Button{Content=body,Background=new SolidColorBrush(Color.FromRgb(31,35,47)),BorderBrush=new SolidColorBrush(Color.FromRgb(65,74,96)),BorderThickness=new Thickness(1),Height=75,Margin=new Thickness(3),HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Center,Padding=new Thickness(0)};Round(b);b.Width=double.NaN;b.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='10'><ContentPresenter HorizontalAlignment='Stretch' VerticalAlignment='Center'/></Border></ControlTemplate>");b.Click+=(_,_)=>action();widgetCards.Add(id,b);return main;
+  }
+  var widgetClockValue=Tile("clock",DateTime.Now.ToString("h:mm tt"),"Open calendar",OpenCalendar);
+  Tile("music","Spotify","Playback controls",()=>navigateWidget?.Invoke(0),song);
+  var widgetGamingValue=Tile("gaming","System usage","Open live gaming dashboard",()=>navigateWidget?.Invoke(3));
+  var widgetWeatherValue=Tile("weather","Not loaded","Open weather and location",()=>{ShowSection(8);OpenControlCenter();});
+  Tile("controls","Settings & controls","Open app settings",()=>navigateWidget?.Invoke(2));
+  Tile("updates","Beta channel","Open update settings",()=>{ShowSection(9);OpenControlCenter();});
+  void RefreshWidgetHub(){widgetClockValue.Text=DateTime.Now.ToString("h:mm tt");widgetWeatherValue.Text=weatherStatus.Text.Split('\n')[0];widgetGamingValue.Text=detectedGame!=null?"Game detected":"PC performance";}
+  void RenderWidgets(){widgetGrid.Children.Clear();foreach(string id in WidgetLayout.ReadOrder(prefs))if(Enabled(WidgetLayout.EnabledKey(id)))widgetGrid.Children.Add(widgetCards[id]);if(widgetGrid.Children.Count==0)widgetGrid.Children.Add(new TextBlock{Text="Enable widgets in Customize widgets.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(12)});}
+  RenderWidgets();
+  var widgetTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};widgetTimer.Tick+=(_,_)=>{if(widgetsPage.IsVisible){RefreshWidgetHub();clockLabel.Text=DateTime.Now.ToString("h:mm tt");dateLabel.Text=DateTime.Now.ToString("dddd, MMMM d");}};
+  widgetsPage.IsVisibleChanged+=(_,_)=>{if(widgetsPage.IsVisible){RefreshWidgetHub();widgetTimer.Start();}else widgetTimer.Stop();};window.Closed+=(_,_)=>widgetTimer.Stop();
+  var widgetManager=new StackPanel();
+  void RenderWidgetManager(){widgetManager.Children.Clear();var order=WidgetLayout.ReadOrder(prefs);
+   for(int index=0;index<order.Length;index++){int i=index;string id=order[i];var row=new DockPanel{Margin=new Thickness(0,2,0,2)};
+    var enable=new CheckBox{Content=widgetNames[id],Foreground=Brushes.White,IsChecked=Enabled(WidgetLayout.EnabledKey(id)),VerticalAlignment=VerticalAlignment.Center};
+    var up=new Button{Content="↑",Width=33,Height=28,IsEnabled=i>0,ToolTip="Move "+widgetNames[id]+" earlier",Margin=new Thickness(3)};Round(up);
+    var down=new Button{Content="↓",Width=33,Height=28,IsEnabled=i+1<order.Length,ToolTip="Move "+widgetNames[id]+" later",Margin=new Thickness(3)};Round(down);
+    void Move(int n){var before=new Dictionary<string,bool>(prefs);var current=WidgetLayout.ReadOrder(prefs);(current[i],current[n])=(current[n],current[i]);WidgetLayout.SetOrder(prefs,current);if(!SavePrefs()){prefs.Clear();foreach(var pair in before)prefs[pair.Key]=pair.Value;}RenderWidgets();RenderWidgetManager();}
+    up.Click+=(_,_)=>Move(i-1);down.Click+=(_,_)=>Move(i+1);
+    enable.Click+=(_,_)=>{string key=WidgetLayout.EnabledKey(id);bool old=Enabled(key);prefs[key]=enable.IsChecked==true;if(!SavePrefs()){prefs[key]=old;enable.IsChecked=old;}RenderWidgets();};
+    DockPanel.SetDock(down,Dock.Right);row.Children.Add(down);DockPanel.SetDock(up,Dock.Right);row.Children.Add(up);row.Children.Add(enable);widgetManager.Children.Add(row);
+   }
+  }
+  RenderWidgetManager();
   var gamingPage=new GamingDashboard{Visibility=Visibility.Collapsed};
   var gamingState=gamingPage.Game;var gamingSensors=gamingPage.Temperature;
   var gamingRam=gamingPage["FREE RAM"];var gamingUsed=gamingPage["RAM LOAD"];var gamingMode=gamingPage["PROFILE"];
@@ -1357,20 +1412,31 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    gamingCpu.ToolTip=cpu.Detail+(temperatureSetup?" Click this reading for setup.":temperaturePermission?" Click to request Windows permission for the read-only CPU sensor helper. "+cpuAccess.Status:"");gamingGpu.ToolTip=gpu.Detail;
    gamingCpu.Cursor=temperatureSetup||temperaturePermission?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;gamingCpu.TextDecorations=temperatureSetup||temperaturePermission?TextDecorations.Underline:null;
   }
+  bool driverSetupBusy=false;
   gamingCpu.MouseLeftButtonUp+=async (_,_)=>{
-   if(temperatureSetup){if(System.Windows.MessageBox.Show("CPU temperature needs the official signed PawnIO hardware-access driver. This opens its official site; Eclipse never installs a driver automatically. Choose the signed official edition, keep Windows security enabled, and restart Eclipse after setup. Continue?","CPU temperature setup",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes){try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(TemperatureSensorEngine.DriverUrl){UseShellExecute=true});}catch{gamingCpu.ToolTip="Open "+TemperatureSensorEngine.DriverUrl+" in your browser.";}}return;}
+   if(temperatureSetup){await SetupPawnIo();return;}
    if(!temperaturePermission||!CanReadTemperature()||cpuAccess.Starting)return;
-   temperaturePermission=false;gamingCpu.Text="Connecting…";gamingCpu.ToolTip="Approve the Windows prompt for the CPU temperature helper only.";
-   bool connected=await cpuAccess.StartAsync();
+   if(hardwareConsentBusy)return;hardwareConsentBusy=true;temperaturePermission=false;gamingCpu.Text="Connecting…";gamingCpu.ToolTip="Approve the Windows prompt for the CPU temperature helper only.";
+   bool connected=false;try{connected=await cpuAccess.StartAsync();}finally{hardwareConsentBusy=false;}
    if(!TemperatureEnabled()){cpuAccess.Stop();return;}
    if(connected){nextGamingSensor=DateTime.MinValue;RefreshGamingSensors();}
    else ShowTemperatures(lastCpu,lastGpu);
   };
+  async System.Threading.Tasks.Task SetupPawnIo(){
+   if(driverSetupBusy||hardwareConsentBusy||manualSafeMode)return;
+   hardwareConsentBusy=true;
+   if(MessageBox.Show("Download PawnIO 2.2.0 from the official publisher and verify its Windows signature? Setup will ask for administrator approval. Select the signed official edition only; keep Windows security enabled.","Optional CPU temperature driver",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes){hardwareConsentBusy=false;return;}
+   driverSetupBusy=true;installDriver.IsEnabled=false;
+   try{driverFeedback.Text=await PawnIoSetup.InstallAsync(message=>{driverFeedback.Text=message;gamingCpu.ToolTip=message;});gamingCpu.ToolTip=driverFeedback.Text;await CheckAccess();}
+   finally{driverSetupBusy=false;hardwareConsentBusy=false;installDriver.IsEnabled=true;}
+   nextGamingSensor=DateTime.MinValue;RefreshGamingSensors(true);
+  }
+  installDriver.Click+=async (_,_)=>await SetupPawnIo();
   var temperatureHelp=new Button{Content="CPU temperature driver help",Width=220,Margin=new Thickness(0,4,0,4)};Round(temperatureHelp);hardware.Children.Add(temperatureHelp);
-  hardware.Children.Add(new TextBlock{Text="Temperature readings use LibreHardwareMonitor 0.9.6 (MPL-2.0). A signed PawnIO driver may be needed. When CPU readings fail, click Allow access on the Gaming card to approve a temporary read-only CPU helper. No driver or Windows security setting is changed automatically.",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap});
+  hardware.Children.Add(new TextBlock{Text="Temperature readings use LibreHardwareMonitor 0.9.6 (MPL-2.0). A signed PawnIO driver may be needed. When CPU readings fail, click Allow access on the Gaming card to approve a temporary read-only CPU helper. Use the verified driver setup in Permissions if required. Windows security settings are never changed.",Foreground=Brushes.Silver,FontSize=12,TextWrapping=TextWrapping.Wrap});
   temperatureHelp.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(TemperatureSensorEngine.DriverUrl){UseShellExecute=true});}catch{temperatureHelp.ToolTip=TemperatureSensorEngine.DriverUrl;}};
-  async void RefreshGamingSensors(){
-   if(!gamingPage.IsVisible)return;
+  async void RefreshGamingSensors(bool setupRecheck=false){
+   if((!gamingPage.IsVisible&&!setupRecheck)||driverSetupBusy)return;
    if(gamingSensors.IsChecked!=true){ShowTemperatures(TemperatureSensorEngine.Off(),TemperatureSensorEngine.Off());return;}
    if(!TemperatureEnabled()){ShowTemperatures(TemperatureSensorEngine.Paused(),TemperatureSensorEngine.Paused());nextGamingSensor=DateTime.MinValue;return;}
    if(gamingSensorBusy||cpuAccess.Starting||DateTime.UtcNow<nextGamingSensor||!moduleRecovery.Begin(RecoveryModule.Temperature,autoModuleRecovery))return;gamingSensorBusy=true;nextGamingSensor=DateTime.UtcNow.AddSeconds(30);
@@ -1382,7 +1448,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
      await System.Threading.Tasks.Task.WhenAll(cpuTask,localTask);var cpu=await cpuTask;var local=await localTask;
      snapshot=new(cpu??local.Cpu,local.Gpu);
     }else snapshot=await System.Threading.Tasks.Task.Run(TemperatureSensorEngine.Read);
-    if(CanReadTemperature())ShowTemperatures(snapshot.Cpu,snapshot.Gpu);
+    if(CanReadTemperature()||setupRecheck&&TemperatureEnabled())ShowTemperatures(snapshot.Cpu,snapshot.Gpu);
     if(snapshot.Cpu.Display=="Unavailable"||snapshot.Gpu.Display=="Unavailable")moduleRecovery.Failure(RecoveryModule.Temperature,new InvalidOperationException("Temperature probe unavailable"));
     else moduleRecovery.Success(RecoveryModule.Temperature,"Temperature probe completed");
    }catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Temperature,ex);if(CanReadTemperature()){var unavailable=TemperatureSensorEngine.Unavailable();ShowTemperatures(unavailable.Cpu,unavailable.Gpu);}}
@@ -1394,19 +1460,34 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   sensorGuard.Tick+=(_,_)=>{if(!TemperatureEnabled()&&(cpuAccess.Connected||cpuAccess.Starting))cpuAccess.Stop();};
   sensorGuard.Start();window.Closed+=(_,_)=>{sensorGuard.Stop();cpuAccess.Stop();};
   using var nativeFrames=new NativeFrameCapture();
-  void RefreshNativeFps(){
+  using var fpsAccess=new FpsAccessSession();
+  stopSensorForUpdate=async()=>await cpuAccess.StopAndWaitAsync()&&await fpsAccess.WaitAsync();
+  bool fpsHelperReading=false,fpsPermission=false;
+  gamingFps.MouseLeftButtonUp+=async (_,_)=>{
+   if(hardwareConsentBusy||!fpsPermission||fpsAccess.Starting||detectedGame is not GameTarget target||!gamingPage.IsVisible)return;
+   hardwareConsentBusy=true;fpsPermission=false;gamingFps.Text="Connecting…";nativeFrames.SetTarget(null);
+   bool started=false;try{started=await fpsAccess.StartAsync(target);}finally{hardwareConsentBusy=false;}if(!gamingPage.IsVisible||detectedGame?.Pid!=target.Pid||manualSafeMode||!Enabled("nativeFps"))fpsAccess.Stop();
+   if(!started)gamingFps.ToolTip=fpsAccess.Status;RefreshNativeFps();
+  };
+  async void RefreshNativeFps(){
    bool allowed=gamingPage.IsVisible&&!manualSafeMode&&Enabled("resourceMonitor")&&Enabled("nativeFps");
-   nativeFrames.SetTarget(allowed?detectedGame?.Pid:null);
+   if((fpsAccess.Connected||fpsAccess.Starting)&&(!allowed||fpsAccess.Target!=detectedGame?.Pid))fpsAccess.Stop();
+   nativeFrames.SetTarget(allowed&&!fpsAccess.Connected&&!fpsAccess.Starting?detectedGame?.Pid:null);
    if(!gamingPage.IsVisible)return;
    if(!allowed){betaDiagnostics.SetFeature(BetaDiagnostics.Feature.PresentFps,BetaDiagnostics.Check.Paused);gamingFps.Text="Paused";gamingFps.ToolTip="DirectX FPS capture is paused by resource monitoring, safe mode or your FPS setting.";return;}
    if(detectedGame==null){betaDiagnostics.SetFeature(BetaDiagnostics.Feature.PresentFps,BetaDiagnostics.Check.Waiting);gamingFps.Text="No game";gamingFps.ToolTip="Launch a supported DirectX game to capture presented frame submissions.";return;}
-   var frame=nativeFrames.Read();
+   if(fpsAccess.Starting)return;
+   if(fpsAccess.Connected&&fpsHelperReading)return;
+   var frame=nativeFrames.Read();int? readingPid=detectedGame?.Pid;
+   if(fpsAccess.Connected){fpsHelperReading=true;try{frame=await fpsAccess.ReadAsync()??new NativeFrameCapture.Reading(null,null,"ETW access denied");}finally{fpsHelperReading=false;}if(!gamingPage.IsVisible||!Enabled("nativeFps")||manualSafeMode||detectedGame?.Pid!=readingPid)return;}
+   fpsPermission=frame.Status=="ETW access denied"&&!mainElevated&&!fpsAccess.Connected;
+   gamingFps.Cursor=fpsPermission?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;gamingFps.TextDecorations=fpsPermission?TextDecorations.Underline:null;
    if(frame.Fps is double fps&&frame.FrameMs is double ms){
     betaDiagnostics.SetFeature(BetaDiagnostics.Feature.PresentFps,BetaDiagnostics.Check.Available);gamingFps.Text=$"{fps:0}";gamingFps.ToolTip=$"DirectX presented FPS · {ms:0.00} ms between successful frame submissions. Not display-refresh FPS.";return;
    }
    betaDiagnostics.SetFeature(BetaDiagnostics.Feature.PresentFps,frame.Status=="ETW access denied"?BetaDiagnostics.Check.NeedsPermission:frame.Status is "No DirectX frames" or "Frame capture unavailable" or "Trace ended"?BetaDiagnostics.Check.NoReading:BetaDiagnostics.Check.Waiting);
-   gamingFps.Text=frame.Status switch{"ETW access denied"=>"Access denied","No DirectX frames"=>"No frames","Frame capture unavailable"=>"Unavailable","Trace ended"=>"Unavailable",_=>"Waiting…"};
-   gamingFps.ToolTip=frame.Status=="ETW access denied"?"Windows denied event tracing. Restart Eclipse with Run as administrator for a test if you trust the installed app. Eclipse never elevates itself or changes permissions.":frame.Status+" · DirectX capture only; other rendering paths may not emit supported events.";
+   gamingFps.Text=frame.Status switch{"ETW access denied"=>fpsPermission?"Allow access":"Access denied","No DirectX frames"=>"No frames","Frame capture unavailable"=>"Unavailable","Trace ended"=>"Unavailable",_=>"Waiting…"};
+   gamingFps.ToolTip=frame.Status=="ETW access denied"?"Windows denied event tracing. Click Allow access to approve a temporary read-only FPS helper for this detected game. Eclipse will not elevate its main window or change Windows security.":frame.Status+" · DirectX capture only; other rendering paths may not emit supported events.";
   }
   gameCaptureChanged=RefreshNativeFps;
   var gamingRefresh=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
@@ -1414,8 +1495,8 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   bool gpuCounterBusy=false;DateTime nextGpuCounter=DateTime.MinValue;
   async void RefreshGpuCounters(){if(!gamingPage.IsVisible)return;if(manualSafeMode||!Enabled("resourceMonitor")){betaDiagnostics.SetFeature(BetaDiagnostics.Feature.GpuCounters,BetaDiagnostics.Check.Paused);smartHealth.ObserveSensor(SmartHealthMonitor.Sensor.GpuCounters,SmartHealthMonitor.Reading.Inactive);return;}if(gpuCounterBusy||DateTime.UtcNow<nextGpuCounter||!moduleRecovery.Begin(RecoveryModule.Gpu,autoModuleRecovery))return;gpuCounterBusy=true;nextGpuCounter=DateTime.UtcNow.AddSeconds(GamingReduced()?20:10);try{var reading=await System.Threading.Tasks.Task.Run(GpuInventorySensors.Read);betaDiagnostics.SetFeature(BetaDiagnostics.Feature.GpuCounters,reading.BusiestEnginePercent!=null||reading.DedicatedGb!=null||reading.SharedGb!=null?BetaDiagnostics.Check.Available:BetaDiagnostics.Check.NoReading);if(gamingPage.IsVisible&&!manualSafeMode&&Enabled("resourceMonitor"))smartHealth.ObserveSensor(SmartHealthMonitor.Sensor.GpuCounters,reading.BusiestEnginePercent!=null||reading.DedicatedGb!=null||reading.SharedGb!=null?SmartHealthMonitor.Reading.Available:SmartHealthMonitor.Reading.Missing);moduleRecovery.Success(RecoveryModule.Gpu,reading.BusiestEnginePercent!=null?"GPU counters read":"No supported GPU engine counter");if(gamingPage.IsVisible&&!manualSafeMode){gpuLoadCard.Text=reading.BusiestEnginePercent is double load?$"{load:0}%":"—";vramCard.Text=reading.DedicatedGb is double gb?$"{gb:0.0} GB":"—";sharedGpuCard.Text=reading.SharedGb is double shared?$"{shared:0.0} GB":"—";}}catch(Exception ex){moduleRecovery.Failure(RecoveryModule.Gpu,ex);if(gamingPage.IsVisible&&!manualSafeMode&&Enabled("resourceMonitor"))smartHealth.ObserveSensor(SmartHealthMonitor.Sensor.GpuCounters,SmartHealthMonitor.Reading.Missing);betaDiagnostics.SetFeature(BetaDiagnostics.Feature.GpuCounters,BetaDiagnostics.Check.NoReading);gpuLoadCard.Text=vramCard.Text=sharedGpuCard.Text="—";}finally{gpuCounterBusy=false;moduleRecovery.End(RecoveryModule.Gpu);}}
   gamingRefresh.Tick+=(_,_)=>{RefreshGaming();RefreshGamingSensors();RefreshGpuCounters();RefreshNativeFps();};
-  gamingPage.IsVisibleChanged+=(_,_)=>{if(gamingPage.IsVisible){RefreshGaming();RefreshGpuCounters();RefreshGamingSensors();RefreshNativeFps();gamingRefresh.Start();if(detectedGame==null)_=ScanGame();}else{gamingRefresh.Stop();smartHealth.ResetSensors();nativeFrames.SetTarget(null);}};
-  window.Closed+=(_,_)=>{gamingRefresh.Stop();nativeFrames.Dispose();};
+  gamingPage.IsVisibleChanged+=(_,_)=>{if(gamingPage.IsVisible){RefreshGaming();RefreshGpuCounters();RefreshGamingSensors();RefreshNativeFps();gamingRefresh.Start();if(detectedGame==null)_=ScanGame();}else{gamingRefresh.Stop();smartHealth.ResetSensors();nativeFrames.SetTarget(null);fpsAccess.Stop();}};
+  window.Closed+=(_,_)=>{gamingRefresh.Stop();nativeFrames.Dispose();fpsAccess.Stop();};
   int selectedTab=0;Action<int>? resizeTab=null;
   var tabButtons=new Button[4];
   void SelectTab(int index){
@@ -1423,9 +1504,10 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    trackRow.Visibility=expandedBars.Visibility=timeline.Visibility=mediaPanel.Visibility=volumeRow.Visibility=music;
    settingsPage.Visibility=index==2?Visibility.Visible:Visibility.Collapsed;
    widgetsPage.Visibility=index==1?Visibility.Visible:Visibility.Collapsed;gamingPage.Visibility=index==3?Visibility.Visible:Visibility.Collapsed;
-   if(index==1)RefreshCalendar();clockLabel.Text=DateTime.Now.ToString("h:mm tt");dateLabel.Text=DateTime.Now.ToString("dddd, MMMM d");
+   if(index==1){OpenWidgetHub();RefreshWidgetHub();}clockLabel.Text=DateTime.Now.ToString("h:mm tt");dateLabel.Text=DateTime.Now.ToString("dddd, MMMM d");
    for(int i=0;i<4;i++)if(tabButtons[i]!=null)tabButtons[i].Background=i==index?new SolidColorBrush(Color.FromRgb(65,65,72)):Brushes.Transparent;
   }
+  navigateWidget=SelectTab;
   string[] tabNames={"Music","Widgets","Settings","Gaming"};string[] tabPaths={"M 8,3 L 18,1 18,14 14,17 10,16 10,13 15,11 15,5 8,7 8,17 4,20 0,19 0,16 5,14 5,4 Z","M 1,1 H 9 V 9 H 1 Z M 12,1 H 20 V 9 H 12 Z M 1,12 H 9 V 20 H 1 Z M 12,12 H 20 V 20 H 12 Z","M 1,3 H 20 V 5 H 1 Z M 1,9 H 20 V 11 H 1 Z M 1,15 H 20 V 17 H 1 Z M 5,1 H 8 V 7 H 5 Z M 13,7 H 16 V 13 H 13 Z M 7,13 H 10 V 19 H 7 Z","M 5,5 H 15 Q 18,5 19,9 L 20,15 Q 20,18 17,17 L 14,14 H 6 L 3,17 Q 0,18 0,15 L 1,9 Q 2,5 5,5 Z M 4,8 V 13 M 2,10 H 7 M 14,9 H 16 M 17,12 H 19"};
   for(int i=0;i<4;i++){int index=i;var b=new Button{Width=32,Height=26,Margin=new Thickness(2),ToolTip=tabNames[i],Content=new System.Windows.Shapes.Path{Data=Geometry.Parse(tabPaths[i]),Fill=Brushes.White,Width=14,Height=14,Stretch=Stretch.Uniform}};Round(b);tabButtons[i]=b;b.Click+=(_,_)=>SelectTab(index);tabs.Children.Add(b);}
   var content=new StackPanel { VerticalAlignment=VerticalAlignment.Top }; content.Children.Add(panel);var dragHeader=new Grid{Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Stretch,Visibility=Visibility.Collapsed};dragHeader.Children.Add(tabs);content.Children.Add(dragHeader); var musicHeader=new Grid{Margin=new Thickness(10,0,10,0)};musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});musicHeader.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});musicHeader.Children.Add(trackRow);Grid.SetColumn(mediaPanel,1);musicHeader.Children.Add(mediaPanel);content.Children.Add(musicHeader);content.Children.Add(expandedBars);expandedBars.Visibility=Visibility.Collapsed;content.Children.Add(timeline); trackRow.Visibility=timeline.Visibility=Visibility.Collapsed; content.Children.Add(volumeRow); volumeRow.Visibility=Visibility.Collapsed;
@@ -1442,9 +1524,10 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   if(!prefs.ContainsKey("snapPosition"))prefs["snapPosition"]=true;
   var snapOption=new CheckBox{Content="Snap to monitor center and edges",Foreground=Brushes.White,IsChecked=Enabled("snapPosition")};generalSection.Children.Add(snapOption);snapOption.Click+=(_,_)=>{prefs["snapPosition"]=snapOption.IsChecked==true;SavePrefs();};
   void SnapPosition(){if(!Enabled("snapPosition"))return;var dpi=VisualTreeHelper.GetDpi(window);var screen=Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(window).Handle);var area=screen.WorkingArea;double left=area.Left/dpi.DpiScaleX,right=area.Right/dpi.DpiScaleX,top=area.Top/dpi.DpiScaleY;double center=(left+right-window.Width)/2;if(Math.Abs(window.Left-center)<24)window.Left=center;else if(Math.Abs(window.Left-left)<24)window.Left=left;else if(Math.Abs(window.Left+window.Width-right)<24)window.Left=right-window.Width;if(Math.Abs(window.Top-top)<24)window.Top=top+8;}
+  Point? preGamePosition=null;bool gameMonitorOverride=false;
   Point dragOrigin=new Point();double dragLeft=0,dragTop=0;bool draggingIsland=false;
   foreach(var handle in new FrameworkElement[]{grip,dragHeader}){
-   handle.PreviewMouseLeftButtonDown+=(_,e)=>{if(!Enabled("allowDrag"))return;for(var source=e.OriginalSource as DependencyObject;source!=null&&source!=handle;source=source is Visual?VisualTreeHelper.GetParent(source):LogicalTreeHelper.GetParent(source)){if(source is System.Windows.Controls.Primitives.ButtonBase)return;}dragOrigin=window.PointToScreen(e.GetPosition(window));dragLeft=window.Left;dragTop=window.Top;draggingIsland=true;handle.CaptureMouse();e.Handled=true;};
+   handle.PreviewMouseLeftButtonDown+=(_,e)=>{if(!Enabled("allowDrag"))return;for(var source=e.OriginalSource as DependencyObject;source!=null&&source!=handle;source=source is Visual?VisualTreeHelper.GetParent(source):LogicalTreeHelper.GetParent(source)){if(source is System.Windows.Controls.Primitives.ButtonBase)return;}dragOrigin=window.PointToScreen(e.GetPosition(window));dragLeft=window.Left;dragTop=window.Top;draggingIsland=true;if(detectedGame!=null){preGamePosition=null;gameMonitorOverride=true;}handle.CaptureMouse();e.Handled=true;};
    handle.MouseMove+=(_,e)=>{if(!draggingIsland||!handle.IsMouseCaptured||e.LeftButton!=System.Windows.Input.MouseButtonState.Pressed)return;var p=window.PointToScreen(e.GetPosition(window));var dpi=VisualTreeHelper.GetDpi(window);window.Left=dragLeft+(p.X-dragOrigin.X)/dpi.DpiScaleX;window.Top=dragTop+(p.Y-dragOrigin.Y)/dpi.DpiScaleY;};
    handle.MouseLeftButtonUp+=(_,e)=>{if(!draggingIsland)return;draggingIsland=false;handle.ReleaseMouseCapture();SnapPosition();SavePosition();e.Handled=true;};
    handle.LostMouseCapture+=(_,_)=>{if(draggingIsland){draggingIsland=false;SavePosition();}};
@@ -1457,7 +1540,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    if(Math.Abs(window.Width-desiredWidth)>1){double delta=(desiredWidth-window.Width)/2;window.Width=desiredWidth;window.Left-=delta;}
    window.Height=desiredHeight;
   }
-  resizeTab=index=>{if(!isExpanded)return;ResizeSettingsWindow(index==2);bubble.Background=index==2?settingsSurface:Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;double h=index==0?260:index==1?350:index==3?GamingDashboard.ExpandedHeight:settingsHeight;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==3?GamingDashboard.ExpandedWidth:index==2?settingsWidth:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
+  resizeTab=index=>{if(!isExpanded)return;ResizeSettingsWindow(index==2);bubble.Background=index==2?settingsSurface:Enabled("glass")&&!manualSafeMode?glass:Brushes.Black;double h=index==0?260:index==1?365:index==3?GamingDashboard.ExpandedHeight:settingsHeight;bubble.BeginAnimation(FrameworkElement.WidthProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualWidth,index==3?GamingDashboard.ExpandedWidth:index==2?settingsWidth:480,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});bubble.BeginAnimation(FrameworkElement.HeightProperty,new System.Windows.Media.Animation.DoubleAnimation(bubble.ActualHeight,h,new Duration(TimeSpan.FromMilliseconds(260))){EasingFunction=new System.Windows.Media.Animation.CubicEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut}});};
   int stabilityStage=0;
   var visualClock=System.Diagnostics.Stopwatch.StartNew();
   double lastFrame=0;
@@ -1600,6 +1683,9 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
 
   var collapseTimer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(350) };
   bool shortcutPinned=false,gamePreviewPinned=false;
+  var gameVisibility=new GamingVisibility();
+  void UserShow(){gameVisibility.ManualVisibility();if(!window.IsVisible)window.Show();}
+  void UserHide(){gameVisibility.ManualVisibility();Expand(false);window.Hide();}
   var gamePreviewTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(7)};
   gamePreviewTimer.Tick+=(_,_)=>{gamePreviewTimer.Stop();gamePreviewPinned=false;if(isExpanded&&!shortcutPinned&&!bubble.IsMouseOver){collapseTimer.Stop();collapseTimer.Start();}};
   void Expand(bool expanded) {
@@ -1627,6 +1713,18 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    }
   }
   collapseForCenter=()=>Expand(false);
+  var gameAutoHide=new CheckBox{Content="Hide on a single monitor · move off the game on multiple monitors",Foreground=Brushes.White,IsChecked=Enabled("gameAutoHide")};
+  void ApplyGameVisibility(){
+   int screens=Forms.Screen.AllScreens.Length;bool enabled=Enabled("gameAutoHide")&&!manualSafeMode;if(hardwareConsentBusy)return;
+   var effect=gameVisibility.Update(enabled,betaGameDetectionKnown,detectedGame!=null,screens,window.IsVisible);
+   if(effect==GamingVisibility.Effect.Hide){Expand(false);window.Hide();}
+   else if(effect==GamingVisibility.Effect.Restore){window.Show();}
+   if(betaGameDetectionKnown&&detectedGame==null)gameMonitorOverride=false;
+   if(betaGameDetectionKnown&&GamingVisibility.UseSecondMonitor(enabled,detectedGame!=null,screens)&&!gameMonitorOverride&&window.IsVisible&&!draggingIsland&&controlCenter==null&&detectedGame is GameTarget target){
+    var before=new Point(window.Left,window.Top);if(GameMonitorPosition.MoveOffGame(window,target.Pid))preGamePosition??=before;
+   }else if(preGamePosition is Point saved&&(!enabled||betaGameDetectionKnown&&detectedGame==null||screens==1)){window.Left=saved.X;window.Top=saved.Y;preGamePosition=null;if(window.Left+window.Width/2<SystemParameters.VirtualScreenLeft||window.Left+window.Width/2>=SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth){var work=SystemParameters.WorkArea;window.Left=work.Left+(work.Width-window.Width)/2;window.Top=work.Top+8;}}
+  }
+  gameAutoHide.Click+=(_,_)=>{bool previous=Enabled("gameAutoHide");prefs["gameAutoHide"]=gameAutoHide.IsChecked==true;if(!SavePrefs()){prefs["gameAutoHide"]=previous;gameAutoHide.IsChecked=previous;}ApplyGameVisibility();};
   var autoGamePreview=new CheckBox{Content="Show Gaming panel when a new game is detected",Foreground=Brushes.White,IsChecked=Enabled("autoShowGaming")};
   autoGamePreview.Click+=(_,_)=>{bool previous=Enabled("autoShowGaming");prefs["autoShowGaming"]=autoGamePreview.IsChecked==true;if(!SavePrefs()){prefs["autoShowGaming"]=previous;autoGamePreview.IsChecked=previous;}if(!Enabled("autoShowGaming")&&gamePreviewPinned){gamePreviewPinned=false;gamePreviewTimer.Stop();if(!bubble.IsMouseOver)collapseTimer.Start();}};
   // Once per recognized running game. Never steal focus, reopen a deliberately
@@ -1634,7 +1732,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   GameTarget? previewedGame=null;
   var refreshFrameCapture=gameCaptureChanged;
   gameCaptureChanged=()=>{
-   refreshFrameCapture?.Invoke();
+   ApplyGameVisibility();refreshFrameCapture?.Invoke();
    var target=detectedGame;
    if(target==null){
     previewedGame=null;
@@ -1643,7 +1741,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    }
    if(previewedGame?.Pid==target.Pid&&previewedGame.Name==target.Name&&(previewedGame.StartTicks==0||target.StartTicks==0||previewedGame.StartTicks==target.StartTicks))return;
    previewedGame=target;
-   if(!Enabled("autoShowGaming")||!window.IsVisible||isExpanded||controlCenter!=null||manualSafeMode||stabilityStage>=3)return;
+   if(gameVisibility.Engaged||!Enabled("autoShowGaming")||!window.IsVisible||isExpanded||controlCenter!=null||manualSafeMode||stabilityStage>=3)return;
    Expand(true);
    if(isExpanded){SelectTab(3);gamePreviewPinned=true;collapseTimer.Stop();gamePreviewTimer.Stop();gamePreviewTimer.Start();}
   };
@@ -1654,12 +1752,12 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   stabilityTimer.Start();window.Closed+=(_,_)=>stabilityTimer.Stop();
   var shortcutStatus=new TextBlock{Foreground=Brushes.Silver,Text="Ctrl + Alt + E · checking availability",TextWrapping=TextWrapping.Wrap};
   var shortcutToggle=new CheckBox{Content="Enable Ctrl + Alt + E gaming shortcut",Foreground=Brushes.White,IsChecked=Enabled("gameShortcutEnabled")};
-  using var gameShortcut=new IslandHotkey(window,()=>{if(isExpanded){shortcutPinned=false;Expand(false);return;}if(!window.IsVisible)window.Show();Expand(true);if(isExpanded){shortcutPinned=true;collapseTimer.Stop();SelectTab(3);}},available=>shortcutStatus.Text=!Enabled("gameShortcutEnabled")?"Gaming shortcut off":available?"Ctrl + Alt + E · toggle gaming island":"Shortcut unavailable (already in use or registration failed)",Enabled("gameShortcutEnabled"));
+  using var gameShortcut=new IslandHotkey(window,()=>{if(gameVisibility.Engaged&&window.IsVisible){UserHide();return;}if(isExpanded){shortcutPinned=false;Expand(false);return;}UserShow();Expand(true);if(isExpanded){shortcutPinned=true;collapseTimer.Stop();SelectTab(3);}},available=>shortcutStatus.Text=!Enabled("gameShortcutEnabled")?"Gaming shortcut off":available?"Ctrl + Alt + E · toggle gaming island":"Shortcut unavailable (already in use or registration failed)",Enabled("gameShortcutEnabled"));
   shortcutToggle.Click+=(_,_)=>{bool previous=Enabled("gameShortcutEnabled");prefs["gameShortcutEnabled"]=shortcutToggle.IsChecked==true;if(!SavePrefs()){prefs["gameShortcutEnabled"]=previous;shortcutToggle.IsChecked=previous;}gameShortcut.SetEnabled(Enabled("gameShortcutEnabled"));};
   bool pasteMenuOpen=false;
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuOpeningEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=true;collapseTimer.Stop();}),true);
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuClosingEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=false;collapseTimer.Stop();collapseTimer.Start();}),true);
-  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen||shortcutPinned||gamePreviewPinned)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
+  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen||shortcutPinned||gamePreviewPinned||hardwareConsentBusy)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
   window.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape&&isExpanded){shortcutPinned=false;System.Windows.Input.Keyboard.ClearFocus();Expand(false);e.Handled=true;}};
   bubble.MouseEnter+=(_,_)=> { collapseTimer.Stop(); Expand(true); };
   bubble.MouseLeave+=(_,_)=> { collapseTimer.Stop(); collapseTimer.Start(); };
@@ -1667,12 +1765,12 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   window.Closed+=(_,_)=>collapseTimer.Stop();
   using var tray=new Forms.NotifyIcon { Icon=System.Drawing.SystemIcons.Application, Text="Eclipse Island Alpha", Visible=true };
   using var menu=new Forms.ContextMenuStrip();
-  menu.Items.Add("Show",null,(_,_)=>window.Show());
-  menu.Items.Add("Hide",null,(_,_)=>window.Hide());
-  menu.Items.Add("Safe mode",null,(_,_)=>{safeToggle.IsChecked=true;window.Show();});
+  menu.Items.Add("Show",null,(_,_)=>UserShow());
+  menu.Items.Add("Hide",null,(_,_)=>UserHide());
+  menu.Items.Add("Safe mode",null,(_,_)=>{safeToggle.IsChecked=true;UserShow();});
   menu.Items.Add("Exit",null,(_,_)=>app.Shutdown());
-  tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>window.Show();
-  hide.Click+=(_,_)=>window.Hide(); exit.Click+=(_,_)=>app.Shutdown();
+  tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>UserShow();
+  hide.Click+=(_,_)=>UserHide(); exit.Click+=(_,_)=>app.Shutdown();
   window.Closed+=(_,_)=>{queuedVolume=null;directRequest=null;audioTimer.Stop();seekTimer.Stop();volumeSyncTimer.Stop();app.Shutdown();};
   // Reorganize the existing controls once, after all pages have been built.
   // No preferences, credentials, authorization state or handlers are recreated.
@@ -1716,12 +1814,13 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
 
   var modulesOld=TakePage(modules);
   modules.Children.Add(GroupCard("Active modules","Enable the features you want available in Eclipse.",FindOption(modulesOld,"visualizer"),FindOption(modulesOld,"resourceMonitor"),FindOption(modulesOld,"nativeFps")));
+  modules.Children.Add(DesktopWide(GroupCard("Island widgets","Choose cards and use arrows to adjust the order.",widgetManager)));
 
   var automationOld=TakePage(automation);
   automation.Children.Add(GroupCard("Current activity",null,stabilityStatus));
   automation.Children.Add(GroupCard("Automatic adjustments","Eclipse reduces background work when the system needs resources.",FindOption(automationOld,"gamingReduction"),FindOption(automationOld,"batterySaver"),FindOption(automationOld,"smartStability")));
 
-  automation.Children.Add(DesktopWide(GroupCard("Game profiles","Automatic reduction is enabled by default. Customize the detected game locally.",gamePreferenceStatus,gamePreference,autoGamePreview,shortcutToggle,shortcutStatus)));
+  automation.Children.Add(DesktopWide(GroupCard("Game profiles","Automatic reduction is enabled by default. Customize the detected game locally.",gamePreferenceStatus,gamePreference,gameAutoHide,autoGamePreview,shortcutToggle,shortcutStatus)));
   var intelOld=TakePage(intelligence);
   intelligence.Children.Add(GroupCard("PC analysis","Runs locally. No information is uploaded.",advice,analyze));
   var helpActions=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(System.Linq.Enumerable.OfType<Button>(intelOld),b=>b!=analyze));
@@ -1789,8 +1888,9 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   RefreshPresenceFeedback();
   window.Loaded+=async (_,_)=>{if(PresenceOptIn("shareTesterPresence")||PresenceOptIn("presenceClearPending")){presenceTimer.Start();await UpdatePresence();}};
   window.Closed+=(_,_)=>{presenceTimer.Stop();presenceLifetime.Cancel();};
+  var syncLicenseClock=new Button{Content="Open Windows Date & time",Width=224};Round(syncLicenseClock);syncLicenseClock.Click+=(_,_)=>{try{BetaLicenseClock.OpenTimeSettings();deviceStatus.Text="Click Sync now in Windows Date & time, then verify your license.";}catch{deviceStatus.Text=BetaLicenseClock.SyncHelp;}};
   var securityOld=TakePage(security);
-  security.Children.Add(GroupCard("Device license",null,deviceStatus,licenseCountdown,Advanced("License and device identity",deviceCheck,identityStatus,FindText(securityOld,"Your saved license"),licenseInput,activateLicense)));
+  security.Children.Add(GroupCard("Device license",null,deviceStatus,licenseCountdown,Advanced("License and device identity",deviceCheck,identityStatus,FindText(securityOld,"Your saved license"),licenseInput,activateLicense,syncLicenseClock)));
   var windowsSecurityActions=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(System.Linq.Enumerable.OfType<Button>(securityOld),b=>b!=deviceCheck&&b!=activateLicense));
   security.Children.Add(GroupCard("Windows Security",null,firewallStatus,Actions(windowsSecurityActions)));
   security.Children.Add(GroupCard("Optional beta presence","Visible only to the authenticated developer. Shares your license-linked Eclipse version and whether the app UI is open or idle, every two minutes. No other apps, games, keystrokes, PC names or location. Turn off to stop sharing and clear the last status when connected.",presenceToggle,presenceFeedback));

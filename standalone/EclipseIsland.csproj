@@ -6,7 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>EclipseIsland</AssemblyName>
     <Nullable>enable</Nullable>
-    <Version>6.1.8.47</Version>
+    <Version>6.1.8.48</Version>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup><EmbeddedResource Include="spicetify/eclipse-volume.js" LogicalName="Eclipse.SpotifyBridge.js" /></ItemGroup>

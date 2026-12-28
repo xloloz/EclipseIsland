@@ -30,13 +30,13 @@ internal sealed class SensorAccessSession : IDisposable
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint pid);
+    internal static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint pid);
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
+    internal static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetDefaultDllDirectories(uint flags);
+    internal static extern bool SetDefaultDllDirectories(uint flags);
 
-    private static NamedPipeServerStream CreateServer(string name)
+    internal static NamedPipeServerStream CreateServer(string name)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var user = identity.User ?? throw new InvalidOperationException("Current user unavailable.");
@@ -251,3 +251,4 @@ internal sealed class SensorAccessSession : IDisposable
         }
     }
 }
+

@@ -74,7 +74,7 @@ internal sealed class BetaDiagnostics
         installation=writable?Check.Available:Check.NoReading;
         audio=audioPresent?Check.Available:Check.NoReading;
         renderer=Math.Clamp(tier,0,2);
-        driver=driverReadiness.StartsWith("PawnIO not detected",StringComparison.Ordinal)?Check.NeedsDriver:
+        driver=driverReadiness.StartsWith("PawnIO not detected",StringComparison.Ordinal)||driverReadiness.StartsWith("Update PawnIO",StringComparison.Ordinal)?Check.NeedsDriver:
             driverReadiness.StartsWith("PawnIO ",StringComparison.Ordinal)?Check.Available:Check.NoReading;
     }
     internal void ObserveStartup(double seconds){if(uiStartupSeconds==null&&double.IsFinite(seconds)&&seconds>=0)uiStartupSeconds=seconds;}

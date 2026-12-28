@@ -69,7 +69,7 @@ internal static class TemperatureSensorEngine
     internal static Snapshot Read() => ReadCore(true);
     internal static Reading ReadCpuOnly() => ReadCore(false).Cpu;
     internal static Reading ReadGpuOnly() => ReadCore(true, false).Gpu;
-    internal static string DriverReadiness() { try { return PawnIo.Version is Version v ? $"PawnIO {v} detected; CPU access checked in Gaming." : "PawnIO not detected; optional CPU temperature setup may be needed."; } catch { return "CPU driver registration could not be checked."; } }
+    internal static string DriverReadiness() { try { return PawnIo.Version is Version v ? (v<MinimumDriver?$"Update PawnIO {v}; minimum {MinimumDriver}.":$"PawnIO {v} detected; CPU access checked in Gaming.") : "PawnIO not detected; optional CPU temperature setup may be needed."; } catch { return "CPU driver registration could not be checked."; } }
 
     private static Snapshot ReadCore(bool includeGpu, bool includeCpu = true)
     {
@@ -158,3 +158,4 @@ internal static class TemperatureSensorEngine
         return $"Temperature selection: AMD Tdie/Tctl, CCD and Intel package/core cases passed; missing-driver diagnostics passed. Windows probe: CPU={current.Cpu.Display}; GPU={current.Gpu.Display}. Actual CPU/GPU temperature hardware is not required on CI.";
     }
 }
+
