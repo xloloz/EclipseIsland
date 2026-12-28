@@ -50,16 +50,16 @@ async function github(e,path){
  return {data:await response.json(),next:/rel="next"/.test(response.headers.get('Link')||'')};
 }
 function reportSummary(x){return {number:x.number,kind:reportKind(x),version:String(x.body||'').match(/(?:^|\n)\s*(?:[-*]\s+)?(?:\*\*)?Version(?:\*\*)?\s*:\s*\x60?([^\r\n\x60*]+)/i)?.[1]?.trim().slice(0,60)||'—',createdAt:x.created_at,state:x.state};}
-async function reports(u,e){
- // A dedicated named service entrypoint keeps the existing GitHub credential in the receiver.
+async function reports(u,e,assertion){
+ // A private service entrypoint keeps the existing GitHub credential in the receiver.
  if(e.DIAGNOSTIC_READER){
   if(u.pathname==='/api/reports'){
    const page=integerPage(u.searchParams.get('page')),state=['open','closed'].includes(u.searchParams.get('state'))?u.searchParams.get('state'):'all';
-   const result=await e.DIAGNOSTIC_READER.listReports(state,page);
+   const result=await e.DIAGNOSTIC_READER.listReports(state,page,assertion);
    return json({configured:true,rows:result.rows,page,hasMore:result.hasMore});
   }
   const n=u.pathname.match(/^\/api\/reports\/([1-9][0-9]{0,9})$/)?.[1];if(!n)return json({error:'Not found'},404);
-  const result=await e.DIAGNOSTIC_READER.getReport(Number(n));
+  const result=await e.DIAGNOSTIC_READER.getReport(Number(n),assertion);
   return result?json(result):json({error:'Report not found'},404);
  }
  if(!e.REPORT_READ_TOKEN||e.REPORT_REPO!=='xloloz/EclipseDiagnostics')return json({configured:false,rows:[]});
@@ -82,7 +82,7 @@ export default {async fetch(r,e){
  if(r.method==='GET'&&u.pathname==='/')return new Response(page,{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
  if(r.method==='GET'&&u.pathname==='/api/testers')return await testers(u,e,now);
  if(r.method==='GET'&&u.pathname==='/api/history')return await history(u,e);
- if(r.method==='GET'&&(u.pathname==='/api/reports'||u.pathname.startsWith('/api/reports/')))return await reports(u,e);
+ if(r.method==='GET'&&(u.pathname==='/api/reports'||u.pathname.startsWith('/api/reports/')))return await reports(u,e,r.headers.get('Cf-Access-Jwt-Assertion'));
  if(r.method==='GET'&&u.pathname==='/api/licenses')return json((await e.DB.prepare('SELECT id, username, expires_at, revoked, device_public_key IS NOT NULL AS bound FROM licenses ORDER BY expires_at DESC').all()).results);
  if(r.method!=='POST'||u.pathname!=='/api/licenses')return json({error:'Not found'},404);
  if(r.headers.get('Origin')!==u.origin||r.headers.get('Content-Type')!=='application/json')return json({error:'Invalid origin or content type'},403);

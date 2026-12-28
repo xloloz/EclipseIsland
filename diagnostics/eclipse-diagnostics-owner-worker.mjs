@@ -63,7 +63,7 @@ function betaBody(d){
 function acknowledge(id,status){return new Response(JSON.stringify({accepted:true,reportId:id}),{
  status,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}
 });}
-export default {
+const ingest = {
  async fetch(request,env){
   if(request.method!=="POST"||new URL(request.url).pathname!=="/report")return new Response("Not found",{status:404});
   if(!env.GITHUB_TOKEN||typeof env.REPORT_REPO!=="string"||!/^xloloz\/[A-Za-z0-9_.-]+$/.test(env.REPORT_REPO))return new Response("Not configured",{status:503});
@@ -107,9 +107,23 @@ export default {
  }
 };
 
-
-/* Owner-only read surface. Bind the named OwnerReports entrypoint from eclipse-owner.
- * The default fetch handler above remains unchanged. No public HTTP report-reading route. */
+// RPC methods are internal-only. Independently verify the signed owner Access assertion.
+const dec=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function authorized(r,e){try{
+ const t=r.headers.get('Cf-Access-Jwt-Assertion'); if(!t||!e.ACCESS_AUD||!e.ACCESS_TEAM_DOMAIN||!e.OWNER_EMAIL)return false;
+ const a=t.split('.');if(a.length!==3)return false;
+ const [h,p]=a.slice(0,2).map(x=>JSON.parse(new TextDecoder().decode(dec(x))));
+ const iss='https://'+e.ACCESS_TEAM_DOMAIN.replace(/^https:\/\//,'').replace(/\/+$/,''); const now=Date.now()/1000;
+ if(h.alg!=='RS256'||p.iss!==iss||!Array.isArray(p.aud)||!p.aud.includes(e.ACCESS_AUD)||typeof p.exp!=='number'||p.exp<=now||(p.nbf&&p.nbf>now)||typeof p.email!=='string'||p.email.toLowerCase()!==e.OWNER_EMAIL.toLowerCase())return false;
+ const res=await fetch(iss+'/cdn-cgi/access/certs');if(!res.ok)return false;
+ const jwk=(await res.json()).keys.find(k=>k.kid===h.kid);if(!jwk)return false;
+ const key=await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+ return await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,dec(a[2]),new TextEncoder().encode(a[0]+'.'+a[1]));
+}catch{return false;}}
+async function authorizeOwnerReport(env,assertion){
+ let config;try{config=JSON.parse(env.OWNER_REPORT_ACCESS);}catch{throw Error("Owner report access not configured");}
+ if(typeof assertion!=="string"||!assertion||assertion.length>16384||!await authorized({headers:new Headers({"Cf-Access-Jwt-Assertion":assertion})},config))throw Error("Owner report access denied");
+}
 import { WorkerEntrypoint } from "cloudflare:workers";
 const OWNER_REPO = "xloloz/EclipseDiagnostics";
 const ownerReportKind = x => x && !x.pull_request && typeof x.title==="string" ?
@@ -130,8 +144,11 @@ async function checkOwnerRepo(env){
  const {data}=await ownerGitHub(env,"");
  if(data.private!==true||data.full_name?.toLowerCase()!==OWNER_REPO.toLowerCase())throw Error("Private repository required");
 }
-export class OwnerReports extends WorkerEntrypoint {
- async listReports(state,page){
+export default class DiagnosticsReceiver extends WorkerEntrypoint {
+ async fetch(request){return await ingest.fetch(request,this.env);}
+
+ async listReports(state,page,assertion){
+  await authorizeOwnerReport(this.env,assertion);
   state=["open","closed"].includes(state)?state:"all";
   if(!Number.isSafeInteger(page)||page<1||page>10000)throw Error("Invalid page");
   await checkOwnerRepo(this.env);
@@ -139,7 +156,8 @@ export class OwnerReports extends WorkerEntrypoint {
   if(!Array.isArray(data))throw Error("Invalid reports response");
   return {rows:data.filter(ownerReportKind).map(ownerReportSummary),hasMore};
  }
- async getReport(number){
+ async getReport(number,assertion){
+  await authorizeOwnerReport(this.env,assertion);
   if(!Number.isSafeInteger(number)||number<1||number>9999999999)throw Error("Invalid issue number");
   await checkOwnerRepo(this.env);
   const {data:x}=await ownerGitHub(this.env,"/issues/"+number);
