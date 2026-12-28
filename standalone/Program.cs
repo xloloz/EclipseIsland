@@ -188,6 +188,7 @@ internal static class Program {
   return gate.ShowDialog()==true;
  }
  [STAThread] static void Main(string[] args) {
+  if(args.Length==2&&args[0]=="--desktop-experience-test"){try{System.IO.File.WriteAllText(args[1],DesktopWidgetsWindow.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--workspace-test"){try{System.IO.File.WriteAllText(args[1],IslandWorkspace.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--dock-test"){try{System.IO.File.WriteAllText(args[1],EclipseDockWindow.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--island-presentation-test"){try{System.IO.File.WriteAllText(args[1],IslandPresentationTests.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -544,6 +545,10 @@ internal static class Program {
   var settingsLoad=settingsStore.Load();
   bool firstLaunch=settingsLoad.FirstLaunch;
   var prefs=settingsLoad.Preferences;themeIndex=EclipseTheme.Selected(prefs);
+  DesktopWidgetsWindow? desktopWidgets=null;
+  bool DesktopWidgetsEnabled()=>DesktopPreferences.On(prefs,"desktopWidgets");
+  bool DesktopSystemVisible()=>desktopWidgets?.IsVisible==true&&DesktopPreferences.CardOn(prefs,"system");
+  string desktopSystemValue="Measuring…";long desktopSystemAt=0;
   bool defaultsChanged=StartupReadiness.ApplyDefaults(prefs,firstLaunch);
   if(firstLaunch&&InitialReportingConsent){prefs["remoteDiagnostics"]=true;prefs["remoteBetaDiagnostics"]=true;defaultsChanged=true;}
   bool Enabled(string key)=>!prefs.TryGetValue(key,out bool value)||value;
@@ -577,6 +582,7 @@ internal static class Program {
   Action? refreshBudget=null;
   var options=new StackPanel();
   bool manualSafeMode=Array.Exists(args,a=>a=="--safe-mode");
+  string DesktopSystemText()=>manualSafeMode||!Enabled("resourceMonitor")?"Paused":Environment.TickCount64-desktopSystemAt>45000||desktopSystemAt==0?"Measuring…":desktopSystemValue;
   var appearance=new ControlCenterPage();var hardware=new ControlCenterPage();var compatibility=new ControlCenterPage{AllowColumns=false};var performance=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};var cpuCard=new TelemetryCard("System CPU",Color.FromRgb(116,183,255));
   var ramCard=new TelemetryCard("System memory",Color.FromRgb(141,220,173));
   hardware.Children.Add(cpuCard);hardware.Children.Add(ramCard);hardware.Children.Add(performance);
@@ -1511,7 +1517,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   var dockPins=new DockPins(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"dock-pins.json"));
   var launcherPage=IslandChrome.Tools();
   var launcherTitle=IslandChrome.Label("Pinned apps",14);launcherTitle.Margin=new Thickness(3,5,3,0);launcherPage.Children.Add(launcherTitle);
-  var launcherStatus=IslandChrome.Label("Right-click a shortcut to edit it.",11,IslandChrome.Muted);
+  var launcherStatus=IslandChrome.Label("Right-click to edit or reorder. Arrows switch shortcut pages.",11,IslandChrome.Muted);
   var launcherStrip=new DockPinStrip(dockPins,message=>launcherStatus.Text=message);launcherPage.Children.Add(launcherStrip);launcherPage.Children.Add(launcherStatus);window.Closed+=(_,_)=>launcherStrip.Detach();
   var toolsPage=new IslandWorkspace(launcherPage){Visibility=Visibility.Collapsed};window.Closed+=(_,_)=>toolsPage.Dispose();
   var tabButtons=new Button[6];
@@ -1642,7 +1648,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   var telemetry=new SystemTelemetry();
   bool perfBusy=false,wasMonitoring=false;int pressureSamples=0;
   BetaDiagnostics.Activity betaBudgetContext=BetaDiagnostics.Activity.Unknown;
-  bool BetaMonitoring()=>Enabled("resourceMonitor")&&!manualSafeMode&&(hardware.IsVisible||Enabled("smartPerformance"));
+  bool BetaMonitoring()=>Enabled("resourceMonitor")&&!manualSafeMode&&(hardware.IsVisible||DesktopSystemVisible()||Enabled("smartPerformance"));
   BetaDiagnostics.Activity BetaContext(){
    if(!BetaMonitoring()||!betaGameDetectionKnown)return BetaDiagnostics.Activity.Unknown;
    if(detectedGame!=null)return GamingReduced()?BetaDiagnostics.Activity.GamingReduced:BetaDiagnostics.Activity.Gaming;
@@ -1686,7 +1692,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
     if(hardware.IsVisible){RefreshBetaSummary();cpuCard.Clear("Paused");ramCard.Clear("Paused");performance.Text=manualSafeMode?"Safe mode: automatic resource readings paused.":"Resource monitoring disabled.";}
     UpdateActivityBudget();return;
    }
-   if(!hardware.IsVisible&&!Enabled("smartPerformance")){smartHealth.PauseResources();betaDiagnostics.BreakInterval();if(wasMonitoring){telemetry.Reset();wasMonitoring=false;}return;}
+   if(!hardware.IsVisible&&!DesktopSystemVisible()&&!Enabled("smartPerformance")){smartHealth.PauseResources();betaDiagnostics.BreakInterval();if(wasMonitoring){telemetry.Reset();wasMonitoring=false;}return;}
    if(!moduleRecovery.Begin(RecoveryModule.System,autoModuleRecovery))return;
    perfBusy=true;var sampleContext=BetaContext();
    try{
@@ -1694,6 +1700,8 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
     moduleRecovery.Success(RecoveryModule.System,"System telemetry read");
     wasMonitoring=true;
     if(manualSafeMode||!Enabled("resourceMonitor")){smartHealth.PauseResources();betaDiagnostics.BreakInterval();return;}
+    desktopSystemValue=$"{(sample.SystemCpu is double widgetCpu?$"{widgetCpu:0}%":"—")} / {(sample.MemoryPercent is double widgetRam?$"{widgetRam:0}%":"—")}";
+    desktopSystemAt=Environment.TickCount64;
     smartHealth.ObserveResources(sample);
     betaDiagnostics.Observe(BetaContext()==sampleContext?sampleContext:BetaDiagnostics.Activity.Unknown,sample,Environment.TickCount64);
     bool low=sample.TotalMemory>0&&(sample.AvailableMemory<1536UL*1024*1024||sample.MemoryPercent>=94);
@@ -1821,15 +1829,15 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   bool DockEnabled()=>prefs.TryGetValue("desktopDock",out bool enabled)&&enabled;
   var dockEnable=new CheckBox{Content="Show the optional bottom Eclipse Dock",Foreground=Brushes.White,IsChecked=DockEnabled()};
   Forms.ToolStripMenuItem? dockTray=null;
-  void OpenDockTab(int index){
+  void OpenDockTab(int index,bool toggle=true){
    if(controlCenter!=null){controlCenter.Activate();return;}
-   UserShow();if(isExpanded&&selectedTab==index&&shortcutPinned){Expand(false);return;}
+   UserShow();if(toggle&&isExpanded&&selectedTab==index&&shortcutPinned){Expand(false);return;}
    Expand(true);if(isExpanded){shortcutPinned=true;collapseTimer.Stop();SelectTab(index);}
   }
   void RefreshDock(){
    if(DockEnabled()&&desktopDock==null){
     desktopDock=new EclipseDockWindow(dockPins,()=>window.IsVisible&&!manualSafeMode&&!gameRunning&&controlCenter==null,()=>song.Text,
-     ()=>SetDockEnabled(false),()=>Media(0x5B),()=>OpenDockTab(0),()=>OpenDockTab(4),()=>{ShowSection(0);OpenControlCenter();});
+     ()=>SetDockEnabled(false),()=>Media(0x5B),()=>OpenDockTab(0),()=>OpenDockTab(4),()=>{ShowSection(0);OpenControlCenter();},()=>OpenDockTab(1),()=>OpenDockTab(5),()=>DockOptions.Read(prefs),()=>accent.Color);
    }
    desktopDock?.Enable(DockEnabled());
   }
@@ -1837,15 +1845,39 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    bool old=DockEnabled();prefs["desktopDock"]=enabled;if(!SavePrefs())prefs["desktopDock"]=old;
    dockEnable.IsChecked=DockEnabled();if(dockTray!=null)dockTray.Checked=DockEnabled();RefreshDock();
   }
+  DesktopWidgetEditor? desktopWidgetEditor=null;Forms.ToolStripMenuItem? widgetsTray=null;
+  void OpenDesktopWidget(string id){
+   switch(id){
+    case "clock":OpenDockTab(1,false);if(isExpanded&&selectedTab==1)OpenCalendar();break;
+    case "music":OpenDockTab(0,false);break;
+    case "focus":OpenDockTab(5,false);if(isExpanded&&selectedTab==5)toolsPage.ShowSection(3);break;
+    case "power":case "network":OpenDockTab(4,false);break;
+    case "weather":ShowSection(8);OpenControlCenter();break;
+    case "system":ShowSection(2);OpenControlCenter();break;
+    default:ShowSection(4);OpenControlCenter();break;
+   }
+  }
+  void RefreshDesktopWidgets(){
+   if(DesktopWidgetsEnabled()&&desktopWidgets==null){
+    desktopWidgets=new DesktopWidgetsWindow(prefs,()=>window.IsVisible&&!manualSafeMode&&!gameRunning&&controlCenter==null,
+     ()=>weatherStatus.Text.Split('\n')[0],DesktopSystemText,()=>song.Text,()=>toolsPage.FocusSummary,()=>accent.Color,OpenDesktopWidget,()=>SetDesktopWidgets(false));
+   }
+   desktopWidgets?.Enable(DesktopWidgetsEnabled());desktopWidgets?.SettingsChanged();
+   if(widgetsTray!=null)widgetsTray.Checked=DesktopWidgetsEnabled();
+  }
+  bool EditDesktopPrefs(Action edit){var original=new Dictionary<string,bool>(prefs);edit();bool ok=SavePrefs();if(!ok){prefs.Clear();foreach(var pair in original)prefs[pair.Key]=pair.Value;}RefreshDesktopWidgets();desktopDock?.SettingsChanged();return ok;}
+  void SetDesktopWidgets(bool enabled){EditDesktopPrefs(()=>prefs["desktopWidgets"]=enabled);desktopWidgetEditor?.Refresh();}
+  desktopWidgetEditor=new DesktopWidgetEditor(prefs,EditDesktopPrefs);
   dockEnable.Click+=(_,_)=>SetDockEnabled(dockEnable.IsChecked==true);
-  window.Loaded+=(_,_)=>RefreshDock();window.IsVisibleChanged+=(_,_)=>{if(desktopDock!=null)desktopDock.Enable(DockEnabled());};
-  window.Closed+=(_,_)=>{desktopDock?.Dispose();desktopDock=null;};
+  window.Loaded+=(_,_)=>{RefreshDock();RefreshDesktopWidgets();};window.IsVisibleChanged+=(_,_)=>{if(desktopDock!=null)desktopDock.Enable(DockEnabled());if(desktopWidgets!=null)desktopWidgets.Enable(DesktopWidgetsEnabled());};
+  window.Closed+=(_,_)=>{desktopDock?.Dispose();desktopDock=null;desktopWidgets?.Dispose();desktopWidgets=null;};
   using var tray=new Forms.NotifyIcon { Icon=System.Drawing.SystemIcons.Application, Text="Eclipse Island Alpha", Visible=true };
   toolsPage.AlertRaised+=message=>{try{tray.ShowBalloonTip(5000,"Eclipse Island",message,Forms.ToolTipIcon.Info);}catch{}};
   using var menu=new Forms.ContextMenuStrip();
   menu.Items.Add("Show",null,(_,_)=>UserShow());
   menu.Items.Add("Hide",null,(_,_)=>UserHide());
   dockTray=new Forms.ToolStripMenuItem("Eclipse Dock"){Checked=DockEnabled()};dockTray.Click+=(_,_)=>SetDockEnabled(!DockEnabled());menu.Items.Add(dockTray);
+  widgetsTray=new Forms.ToolStripMenuItem("Desktop widgets"){Checked=DesktopWidgetsEnabled()};widgetsTray.Click+=(_,_)=>SetDesktopWidgets(!DesktopWidgetsEnabled());menu.Items.Add(widgetsTray);
   menu.Items.Add("Safe mode",null,(_,_)=>{safeToggle.IsChecked=true;UserShow();});
   menu.Items.Add("Exit",null,(_,_)=>app.Shutdown());
   tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>UserShow();
@@ -1882,7 +1914,26 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   generalSection.Children.Add(DesktopWide(GroupCard("Your Eclipse","Live status and automatic setup.",readinessSummary,gameStatus,actions)));
   generalSection.Children.Add(GroupCard("Startup",null,startupToggle,startupStatus,FindText(generalOld,"Startup delay"),delayPicker));
   generalSection.Children.Add(GroupCard("Position & behavior",null,dragOption,snapOption,resetPosition));
-  generalSection.Children.Add(GroupCard("Eclipse Dock","An optional bottom launcher and window switcher. Windows keeps its own taskbar. The dock sits above it and hides during gameplay/fullscreen apps.",dockEnable));
+  var dockOptionsPanel=new StackPanel();
+  void RefreshDockOptions(){
+   dockOptionsPanel.Children.Clear();
+   void DockChoices(string title,string key,string[] names,int fallback){
+    dockOptionsPanel.Children.Add(IslandChrome.Label(title,12,IslandChrome.Highlight));
+    var row=new System.Windows.Controls.Primitives.UniformGrid{Columns=names.Length};
+    int current=DesktopPreferences.Choice(prefs,key,names.Length,fallback);
+    for(int i=0;i<names.Length;i++){int n=i;var b=IslandChrome.Button(names[i],28);IslandChrome.Select(b,n==current);b.Click+=(_,_)=>{EditDesktopPrefs(()=>DesktopPreferences.Choose(prefs,key,names.Length,n));RefreshDockOptions();};row.Children.Add(b);}dockOptionsPanel.Children.Add(row);
+   }
+   DockChoices("Alignment","dockAlign",new[]{"Left","Center","Right"},1);
+   DockChoices("Width","dockSize",new[]{"Compact","Standard","Wide"},1);
+   var controlsGrid=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};
+   foreach(var (key,title,fallback) in new[]{("dockMusic","Music",true),("dockQuick","Quick controls",true),("dockWidgets","Widgets",false),("dockTools","Tools",false),("dockClock","Clock & power",true)}){
+     var b=new CheckBox{Content=title,Foreground=Brushes.White,IsChecked=DesktopPreferences.On(prefs,key,fallback),Margin=new Thickness(4)};
+     b.Click+=(_,_)=>{EditDesktopPrefs(()=>prefs[key]=b.IsChecked==true);RefreshDockOptions();};controlsGrid.Children.Add(b);
+   }
+   dockOptionsPanel.Children.Add(controlsGrid);
+  }
+  RefreshDockOptions();
+  generalSection.Children.Add(DesktopWide(GroupCard("Eclipse Dock","Optional companion dock · 10 shared pins, two pages, adjustable controls and width. Windows keeps its taskbar. Extra shortcuts are hidden on narrow screens.",dockEnable,dockOptionsPanel)));
   generalSection.Children.Add(GroupCard("Installation",null,installInfo,autoPermanentOption,Advanced("Permanent installation & old copies",Actions(migrateButton,cleanButton))));
   var remainingGeneral=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(Unplaced(generalOld),x=>x!=crashToggle));
   if(remainingGeneral.Length>0)generalSection.Children.Add(GroupCard("Additional preferences",null,remainingGeneral));
@@ -1898,6 +1949,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
 
   var modulesOld=TakePage(modules);
   modules.Children.Add(GroupCard("Active modules","Enable the features you want available in Eclipse.",FindOption(modulesOld,"visualizer"),FindOption(modulesOld,"resourceMonitor"),FindOption(modulesOld,"nativeFps")));
+  modules.Children.Add(DesktopWide(GroupCard("Desktop widgets","A customizable primary-screen rail. Choose cards, reorder, change position and size, or keep it above windows. Changes are saved locally.",desktopWidgetEditor!)));
   modules.Children.Add(DesktopWide(GroupCard("Island widgets","Choose cards, change their density, or use arrows to rearrange them. The island editor uses the same saved layout.",widgetManager!)));
 
   var automationOld=TakePage(automation);

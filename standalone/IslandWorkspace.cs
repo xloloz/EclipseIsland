@@ -86,6 +86,10 @@ internal sealed class IslandWorkspace:StackPanel,IDisposable
     string filter="All";
     bool disposed,loading;
     internal bool IsBusy {get;private set;}
+    internal string FocusSummary
+    {
+        get{long seconds=(schedule.Remaining(Now)+999)/1000;return $"{seconds/60:00}:{seconds%60:00} · {schedule.Reminders.Count} due later";}
+    }
     internal event Action<string>? AlertRaised;
     static long Now=>Environment.TickCount64;
     static Button ActionButton(string name,Action action,double height=29)

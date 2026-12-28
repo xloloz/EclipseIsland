@@ -20,7 +20,7 @@ namespace EclipseDesktop;
 /// <summary>Shared local launcher. Only an explicit click opens a shortcut; no startup execution or network access.</summary>
 internal sealed class DockPins
 {
-    internal const int Count=5;
+    internal const int Count=10, PageSize=5;
     internal sealed record Pin(string Kind,string Target);
     static readonly Dictionary<string,(string Label,string Uri,string Glyph)> Builtins=new(){
         ["explorer"]=("Files","explorer.exe","▣"),["downloads"]=("Downloads","shell:Downloads","↓"),
@@ -37,10 +37,10 @@ internal sealed class DockPins
         try{
             if(!File.Exists(file)||new FileInfo(file).Length>32768)return;
             var saved=JsonSerializer.Deserialize<Pin?[]>(File.ReadAllText(file));
-            if(saved?.Length==Count)for(int i=0;i<Count;i++)slots[i]=Valid(saved[i])?saved[i]:null;
+            if(saved!=null&&(saved.Length==Count||saved.Length==PageSize))for(int i=0;i<saved.Length;i++)slots[i]=Valid(saved[i])?saved[i]:null;
         }catch{} // recovery: factory defaults; never execute a stored target on startup
     }
-    static Pin?[] Defaults()=>new Pin?[]{new("builtin","explorer"),new("builtin","downloads"),new("builtin","calculator"),null,null};
+    static Pin?[] Defaults()=>new Pin?[]{new("builtin","explorer"),new("builtin","downloads"),new("builtin","calculator"),null,null,null,null,null,null,null};
     internal Pin? this[int index]=>slots[index];
     internal static bool Valid(Pin? pin)
     {
@@ -68,6 +68,8 @@ internal sealed class DockPins
     }
     internal bool Set(int index,Pin? pin)
     {if(index<0||index>=Count||!Valid(pin))return false;var next=(Pin?[])slots.Clone();next[index]=pin;return Commit(next);}
+    internal bool Move(int index,int direction)
+    {int to=index+direction;if((direction!=1&&direction!=-1)||index<0||index>=Count||to<0||to>=Count)return false;var copy=(Pin?[])slots.Clone();(copy[index],copy[to])=(copy[to],copy[index]);return Commit(copy);}
     internal bool Reset()=>Commit(Defaults());
     internal bool Open(int index)
     {
@@ -86,25 +88,35 @@ internal sealed class DockPins
     }
 }
 
-internal sealed class DockPinStrip : UniformGrid
+internal sealed class DockPinStrip : Grid
 {
     readonly DockPins pins;
     readonly Action<string> status;
-    readonly Button[] buttons=new Button[DockPins.Count];
+    readonly Button[] buttons=new Button[DockPins.PageSize];
+    readonly Button back,forward;
+    int page;
+    internal int VisibleSlots=>buttons.Length;
     internal DockPinStrip(DockPins pins,Action<string> status)
     {
-        this.pins=pins;this.status=status;Columns=DockPins.Count;Rows=1;
+        this.pins=pins;this.status=status;
+        ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(22)});ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(22)});
+        back=IslandChrome.Button("‹",42);back.Padding=new Thickness(0);back.Margin=new Thickness(1);back.ToolTip="Shortcuts 1–5";back.Click+=(_,_)=>{page=0;Refresh();};Children.Add(back);
+        forward=IslandChrome.Button("›",42);forward.Padding=new Thickness(0);forward.Margin=new Thickness(1);forward.ToolTip="Shortcuts 6–10";forward.Click+=(_,_)=>{page=1;Refresh();};Grid.SetColumn(forward,2);Children.Add(forward);
+        var slots=new UniformGrid{Columns=DockPins.PageSize,Rows=1};Grid.SetColumn(slots,1);Children.Add(slots);
+        int Index(int n)=>page*DockPins.PageSize+n;
         for(int i=0;i<buttons.Length;i++){
             int n=i;var button=IslandChrome.Button("",42);button.Margin=new Thickness(2);button.Padding=new Thickness(2,0,2,0);
             button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-            button.Click+=(_,_)=>{if(pins[n]==null)Edit(n);else status(pins.Open(n)?"Opened "+DockPins.Label(pins[n])+".":"Shortcut unavailable. Right-click to replace it.");};
+            button.Click+=(_,_)=>{if(pins[Index(n)]==null)Edit(Index(n));else status(pins.Open(Index(n))?"Opened "+DockPins.Label(pins[Index(n)])+".":"Shortcut unavailable. Right-click to replace it.");};
             var context=new ContextMenu{MinWidth=140};
-            var choose=new MenuItem{Header="Choose app…"};choose.Click+=(_,_)=>Edit(n);context.Items.Add(choose);
-            foreach(var entry in DockPins.BuiltinChoices){var add=new MenuItem{Header="Pin "+entry.Label};add.Click+=(_,_)=>Save(n,new("builtin",entry.Id));context.Items.Add(add);}
+            var choose=new MenuItem{Header="Choose app…"};choose.Click+=(_,_)=>Edit(Index(n));context.Items.Add(choose);
+            foreach(var entry in DockPins.BuiltinChoices){var add=new MenuItem{Header="Pin "+entry.Label};add.Click+=(_,_)=>Save(Index(n),new("builtin",entry.Id));context.Items.Add(add);}
             context.Items.Add(new Separator());
-            var remove=new MenuItem{Header="Remove shortcut"};remove.Click+=(_,_)=>Save(n,null);context.Items.Add(remove);
+            var remove=new MenuItem{Header="Remove shortcut"};remove.Click+=(_,_)=>Save(Index(n),null);context.Items.Add(remove);
+            var earlier=new MenuItem{Header="Move earlier"};earlier.Click+=(_,_)=>status(pins.Move(Index(n),-1)?"Shortcut moved.":"Could not move shortcut.");context.Items.Add(earlier);
+            var later=new MenuItem{Header="Move later"};later.Click+=(_,_)=>status(pins.Move(Index(n),1)?"Shortcut moved.":"Could not move shortcut.");context.Items.Add(later);
             var reset=new MenuItem{Header="Restore default shortcuts"};reset.Click+=(_,_)=>status(pins.Reset()?"Default shortcuts restored.":"Could not save shortcuts.");context.Items.Add(reset);
-            button.ContextMenu=context;buttons[i]=button;Children.Add(button);
+            button.ContextMenu=context;buttons[i]=button;slots.Children.Add(button);
         }
         pins.Changed+=Refresh;Refresh();
     }
@@ -117,8 +129,9 @@ internal sealed class DockPinStrip : UniformGrid
     }
     void Refresh()
     {
+        back.IsEnabled=page>0;forward.IsEnabled=page<1;
         for(int i=0;i<buttons.Length;i++){
-            var pin=pins[i];string label=DockPins.Label(pin);
+            var pin=pins[page*DockPins.PageSize+i];string label=DockPins.Label(pin);
             var line=new StackPanel{HorizontalAlignment=HorizontalAlignment.Stretch};
             var glyph=IslandChrome.Label(DockPins.Glyph(pin),15,IslandChrome.Highlight);glyph.TextAlignment=TextAlignment.Center;glyph.HorizontalAlignment=HorizontalAlignment.Stretch;
             var text=IslandChrome.Label(label,10);text.HorizontalAlignment=HorizontalAlignment.Stretch;text.TextAlignment=TextAlignment.Center;text.TextTrimming=TextTrimming.CharacterEllipsis;line.Children.Add(glyph);line.Children.Add(text);
@@ -195,7 +208,9 @@ internal sealed class EclipseDockWindow : Window,IDisposable
     readonly DispatcherTimer timer;
     readonly StackPanel drawer;
     readonly TextBlock notice,clock,battery;
-    readonly Button listButton;
+    readonly Button listButton,play,controls,widgets,tools;
+    readonly Grid bar;readonly StackPanel powerStatus;readonly IslandGlass glass;
+    readonly Func<DockOptions> options;readonly Func<Color> tint;
     readonly UniformGrid windows;
     readonly Button previous,next;
     readonly TextBlock pages,track;
@@ -205,11 +220,11 @@ internal sealed class EclipseDockWindow : Window,IDisposable
     bool active,disposed,busy,drawerOpen;
     int page;
     DockNative.Target[] targets=Array.Empty<DockNative.Target>();
-    internal EclipseDockWindow(DockPins store,Func<bool> shouldShow,Func<string> nowPlaying,Action disable,Action start,Action music,Action quick,Action settings)
+    internal EclipseDockWindow(DockPins store,Func<bool> shouldShow,Func<string> nowPlaying,Action disable,Action start,Action music,Action quick,Action settings,Action openWidgets,Action openTools,Func<DockOptions> options,Func<Color> tint)
     {
-        this.shouldShow=shouldShow;this.nowPlaying=nowPlaying;this.disable=disable;
+        this.shouldShow=shouldShow;this.nowPlaying=nowPlaying;this.disable=disable;this.options=options;this.tint=tint;
         Title="Eclipse Dock";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;AllowsTransparency=true;Background=Brushes.Transparent;Topmost=true;ShowActivated=false;ShowInTaskbar=false;
-        var glass=new IslandGlass(Color.FromRgb(138,161,255));
+        glass=new IslandGlass(Color.FromRgb(138,161,255));
         var layout=new Grid();layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(BarHeight)});
         var frame=new Border{CornerRadius=new CornerRadius(15),BorderBrush=glass.Rim,BorderThickness=new Thickness(1),Background=glass.Surface,Child=layout,ClipToBounds=true};Content=frame;
         drawer=new StackPanel{Margin=new Thickness(12,8,12,3),Visibility=Visibility.Collapsed};layout.Children.Add(drawer);
@@ -219,17 +234,19 @@ internal sealed class EclipseDockWindow : Window,IDisposable
         previous.Click+=(_,_)=>{page=Math.Max(0,page-1);RenderWindows();};next.Click+=(_,_)=>{page++;RenderWindows();};
         DockPanel.SetDock(previous,Dock.Left);nav.Children.Add(previous);DockPanel.SetDock(next,Dock.Right);nav.Children.Add(next);pages=IslandChrome.Label("No windows",11,IslandChrome.Muted);pages.TextAlignment=TextAlignment.Center;nav.Children.Add(pages);drawer.Children.Add(nav);
         notice=IslandChrome.Label("Select a window to switch to it.",11,IslandChrome.Muted);drawer.Children.Add(notice);
-        var bar=new Grid{Margin=new Thickness(7,3,7,3)};
-        foreach(double width in new[]{42d,0,76,50,48,42,86})bar.ColumnDefinitions.Add(new ColumnDefinition{Width=width==0?new GridLength(1,GridUnitType.Star):new GridLength(width)});
+        bar=new Grid{Margin=new Thickness(7,3,7,3)};
+        foreach(double width in new[]{42d,0,76,42,42,42,42,42,86})bar.ColumnDefinitions.Add(new ColumnDefinition{Width=width==0?new GridLength(1,GridUnitType.Star):new GridLength(width)});
         void Put(UIElement item,int col){Grid.SetColumn(item,col);bar.Children.Add(item);}
         var startButton=IslandChrome.Button("▦",42);startButton.FontSize=20;startButton.ToolTip="Windows Start";AutomationProperties.SetName(startButton,"Open Windows Start");startButton.Click+=(_,_)=>{ToggleDrawer(false);start();};Put(startButton,0);
         pins=new DockPinStrip(store,s=>{notice.Text=s;if(!drawerOpen&&s.StartsWith("Shortcut unavailable",StringComparison.Ordinal))listButton!.ToolTip=s;});Put(pins,1);
         listButton=IslandChrome.Button("Windows",42);listButton.Click+=(_,_)=>ToggleDrawer(!drawerOpen);Put(listButton,2);
-        var play=IslandChrome.Button("♫",42);play.FontSize=18;play.ToolTip="Open music";play.Click+=(_,_)=>{ToggleDrawer(false);music();};Put(play,3);
-        var controls=IslandChrome.Button("◫",42);controls.FontSize=17;controls.ToolTip="Open Eclipse quick controls";controls.Click+=(_,_)=>{ToggleDrawer(false);quick();};Put(controls,4);
-        var gear=IslandChrome.Button("⚙",42);gear.FontSize=16;gear.ToolTip="Open Control Center";gear.Click+=(_,_)=>{ToggleDrawer(false);settings();};Put(gear,5);
-        var status=new StackPanel{VerticalAlignment=VerticalAlignment.Center};clock=IslandChrome.Label("",12);clock.TextAlignment=TextAlignment.Center;status.Children.Add(clock);
-        battery=IslandChrome.Label("",10,IslandChrome.Muted);battery.TextAlignment=TextAlignment.Center;status.Children.Add(battery);Put(status,6);
+        play=IslandChrome.Button("♫",42);play.FontSize=18;play.ToolTip="Open music";play.Click+=(_,_)=>{ToggleDrawer(false);music();};Put(play,3);
+        controls=IslandChrome.Button("◫",42);controls.FontSize=17;controls.ToolTip="Open Eclipse quick controls";controls.Click+=(_,_)=>{ToggleDrawer(false);quick();};Put(controls,4);
+        widgets=IslandChrome.Button("▦",42);widgets.ToolTip="Open island widgets";widgets.Click+=(_,_)=>{ToggleDrawer(false);openWidgets();};Put(widgets,5);
+        tools=IslandChrome.Button("＋",42);tools.ToolTip="Open productivity tools";tools.Click+=(_,_)=>{ToggleDrawer(false);openTools();};Put(tools,6);
+        var gear=IslandChrome.Button("⚙",42);gear.FontSize=16;gear.ToolTip="Open Control Center";gear.Click+=(_,_)=>{ToggleDrawer(false);settings();};Put(gear,7);
+        powerStatus=new StackPanel{VerticalAlignment=VerticalAlignment.Center};clock=IslandChrome.Label("",12);clock.TextAlignment=TextAlignment.Center;powerStatus.Children.Add(clock);
+        battery=IslandChrome.Label("",10,IslandChrome.Muted);battery.TextAlignment=TextAlignment.Center;powerStatus.Children.Add(battery);Put(powerStatus,8);
         track=IslandChrome.Label("",11,IslandChrome.Muted);track.TextAlignment=TextAlignment.Left;drawer.Children.Add(track);
         Grid.SetRow(bar,1);layout.Children.Add(bar);
         timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};timer.Tick+=async (_,_)=>await Tick();
@@ -238,12 +255,25 @@ internal sealed class EclipseDockWindow : Window,IDisposable
         Deactivated+=(_,_)=>{if(drawerOpen&&!IsMouseOver)ToggleDrawer(false);};
         Place();UpdateStatus();
     }
-    internal static Rect Bounds(Rect work,bool drawer)
+    internal static Rect Bounds(Rect work,bool drawer,DockOptions? options=null)
     {
-        double w=Math.Max(1,Math.Min(760,work.Width-16)),h=Math.Max(1,Math.Min(work.Height-6,drawer?DrawerHeight:BarHeight));
-        return new Rect(work.Left+(work.Width-w)/2,work.Bottom-h-6,w,h);
+        options??=new(1,1,true,true,false,false,true);
+        double w=Math.Max(1,Math.Min(options.Width,work.Width-16)),h=Math.Max(1,Math.Min(work.Height-6,drawer?DrawerHeight:BarHeight));
+        double left=options.Align==0?work.Left+8:options.Align==2?work.Right-w-8:work.Left+(work.Width-w)/2;
+        return new Rect(left,work.Bottom-h-6,w,h);
     }
-    void Place(){var r=Bounds(SystemParameters.WorkArea,drawerOpen);Width=r.Width;Height=r.Height;Left=r.Left;Top=r.Top;}
+    void Place(){
+        var o=options();var r=Bounds(SystemParameters.WorkArea,drawerOpen,o);
+        if(Width!=r.Width)Width=r.Width;if(Height!=r.Height)Height=r.Height;if(Left!=r.Left)Left=r.Left;if(Top!=r.Top)Top=r.Top;
+        void Show(UIElement element,int column,bool visible,double width){element.Visibility=visible?Visibility.Visible:Visibility.Collapsed;bar.ColumnDefinitions[column].Width=new GridLength(visible?width:0);}
+        // Preserve Start, Settings, window switcher and pins. On narrow screens
+        // leave full controls reachable through the top island instead of clipping.
+        bool wide=r.Width>=700;
+        Show(play,3,o.Music,36);Show(controls,4,o.Quick,36);
+        Show(widgets,5,o.Widgets&&wide,36);Show(tools,6,o.Tools&&wide,36);
+        Show(powerStatus,8,o.Clock,76);glass.Update(tint(),true,false);
+    }
+    internal void SettingsChanged(){if(!disposed&&active)Place();}
     void UpdateStatus(){
         clock.Text=DateTime.Now.ToString("h:mm tt");clock.ToolTip=DateTime.Now.ToString("dddd, MMMM d, yyyy");
         var p=Forms.SystemInformation.PowerStatus;var flags=p.BatteryChargeStatus;
@@ -293,10 +323,13 @@ internal sealed class EclipseDockWindow : Window,IDisposable
             var store=new DockPins(config);if(store[0]?.Target!="explorer"||store[3]!=null)throw new InvalidOperationException("Default pins");
             if(!store.Set(3,new("builtin","documents"))||new DockPins(config)[3]?.Target!="documents")throw new InvalidOperationException("Pin persistence");
             if(store.Set(3,new("app","https://example.com/a.exe"))||store.Set(3,new("app",@"\\server\share\x.exe"))||store.Set(3,new("app",@"C:\x.bat"))||store.Set(3,new("builtin","unknown")))throw new InvalidOperationException("Unsafe target accepted");
+            if(!store.Set(9,new("builtin","settings"))||!store.Move(9,-1)||new DockPins(config)[8]?.Target!="settings")throw new InvalidOperationException("Extended slots and ordering");
             if(!store.Reset()||new DockPins(config)[3]!=null)throw new InvalidOperationException("Pin reset");
-            var strip=new DockPinStrip(store,_=>{});strip.Measure(new Size(350,double.PositiveInfinity));if(strip.DesiredSize.Height>52||strip.Children.Count!=DockPins.Count)throw new InvalidOperationException("Pin strip layout");strip.Detach();
+            File.WriteAllText(config,JsonSerializer.Serialize(new DockPins.Pin?[]{new("builtin","documents"),null,null,null,new("builtin","settings")}));
+            var migrated=new DockPins(config);if(migrated[0]?.Target!="documents"||migrated[4]?.Target!="settings"||migrated[9]!=null)throw new InvalidOperationException("Five-slot migration");
+            var strip=new DockPinStrip(store,_=>{});strip.Measure(new Size(350,double.PositiveInfinity));if(strip.DesiredSize.Height>52||strip.VisibleSlots!=DockPins.PageSize)throw new InvalidOperationException("Pin strip layout");strip.Detach();
             foreach(var area in new[]{new Rect(0,0,1920,1030),new Rect(-1280,20,1280,720),new Rect(0,0,640,440)})
-            foreach(bool expanded in new[]{false,true}){var rect=Bounds(area,expanded);if(rect.Left<area.Left||rect.Right>area.Right||rect.Top<area.Top||rect.Bottom>area.Bottom)throw new InvalidOperationException("Dock placement");}
+            foreach(int align in new[]{0,1,2})foreach(int size in new[]{0,1,2})foreach(bool expanded in new[]{false,true}){var rect=Bounds(area,expanded,new DockOptions(align,size,true,true,true,true,true));if(rect.Left<area.Left||rect.Right>area.Right||rect.Top<area.Top||rect.Bottom>area.Bottom)throw new InvalidOperationException("Dock placement");}
             if(!DockNative.Eligible(true,false,false,false,false,false,"Chrome_WidgetWin_1","Example")||DockNative.Eligible(true,true,false,false,false,false,"test","Eclipse")||DockNative.Eligible(true,false,false,false,false,true,"test","Hidden")||DockNative.Eligible(true,false,false,false,false,false,"Shell_TrayWnd","Taskbar")||DockNative.Eligible(true,false,true,true,false,false,"test","Tool"))throw new InvalidOperationException("Window filter");
             return "Dock shortcut storage, allowed local targets, layout, placement and window filtering passed. No apps launched or taskbar changed.";
         }finally{try{Directory.Delete(folder,true);}catch{}}

@@ -1,0 +1,65 @@
+ECLIPSE ISLAND • PRIVATE WINDOWS x64 BETA 6.1.8.53
+Created & Developed by Lolo
+
+1. Extract the entire ZIP into a folder. Keep manifest.json and manifest.sig
+   next to EclipseIsland.exe for the initial integrity-checked installation.
+2. Open EclipseIsland.exe. Existing testers can update in place; new testers
+   enter the individual 64-character beta license sent privately by Lolo.
+   Do not share your license, password, admin account or owner sign-in.
+3. If a clock error appears, open Windows Date & time, enable automatic time,
+   click Sync now, and retry. Online verification handles small clock drift.
+4. Open Control Center > Permissions. Compatibility checks run automatically.
+   Optional signed PawnIO driver installation is only after your approval.
+   In Gaming, click Allow access if CPU temperature or DirectX FPS needs
+   Windows permission. Declining optional setup leaves normal features usable.
+   Never disable Windows security or anti-cheat. If Windows blocks a file, stop
+   and contact Lolo; do not bypass security warnings.
+5. Play Spotify desktop (Free or Premium). No Spotify login is required for
+   native media controls and local app volume. Account-restricted actions
+   remain restricted; web-player audio is not changed by Eclipse.
+6. Hover over the island: use Music, Widgets, Quick, Gaming, Tools, Settings.
+   Quick provides Windows master volume and mic mute; supported brightness
+   and radio controls depend on the device. Night light, Focus and unsupported
+   controls open Windows settings. Settings opens the separate Control Center.
+   Widgets: Clock/calendar, music, PC/gaming, weather, controls, updates.
+   Select Customize inside Widgets to enable, reorder, change card density,
+   or restore default cards. Also available in Control Center > Modules.
+   Appearance lets you change glass highlights and motion. Windows reduced
+   animation, safe mode, and gaming reduction are respected.
+6a. Enable Eclipse Dock in Control Center > General or the tray menu.
+    The native taskbar stays unchanged; the dock sits above the primary
+    work area and automatically hides during games/fullscreen apps.
+    Click Windows to switch open windows. Use Start, Music, Quick and Settings.
+    Add shortcuts in Tools or the dock; right-click to edit, move or remove.
+    Use the arrows for slots 1–5 and 6–10. Older five-slot layouts migrate.
+    General > Eclipse Dock: choose alignment, width, visible controls.
+    Extra shortcut buttons are available when the dock is wide enough.
+    Shortcuts are saved locally and never launch automatically.
+6b. Open Tools for Launch, Clipboard, Shelf, Focus and Alerts.
+    Clipboard: click Load history to show Windows clipboard history, filter
+    and restore an entry. If unavailable, enable history in Windows Settings
+    or use Win+V. Eclipse does not monitor or persist clipboard contents.
+    File shelf: drag local files or folders into Shelf or use Add files/folder.
+    Copy or drag the references out; Remove/Clear never deletes the files.
+    Focus: choose a duration, start/pause/reset, or create a timed reminder.
+    Alerts: local focus/reminder history with Done and Snooze 10m actions.
+    Windows tray alerts may be suppressed by Windows notification settings.
+    Shelf, timers and alerts are session-only; exit clears them.
+    Appearance > Theme presets changes island color and media accent.
+    Adaptive follows album artwork; presets are saved locally.
+6c. Control Center > Modules > Desktop widgets, or the tray menu: turn on
+    the optional primary-screen widget rail. Select and reorder eight cards,
+    choose compact or comfortable size, placement, World clock city and
+    whether to keep the rail above windows. Page arrows show additional cards.
+    Weather shows the last result from your selected city's Weather settings.
+    CPU/RAM reuse Eclipse's existing resource measurements; no extra drivers.
+    Widgets respect safe mode, game hiding and fullscreen detection.
+7. Start a game. On one screen the island hides; Ctrl+Alt+E shows/hides it.
+   On multiple screens Eclipse tries to move away from the detected game.
+   Change this behavior in Automation > Game profiles.
+8. Send feedback using the checklist. Optional sharing can be controlled
+   in Recovery and Security. Never send credentials or raw private logs.
+
+The release manifest authenticates the Eclipse executable. Windows publisher
+code signing is separate; this is a private beta, not a certified driver.
+Physical PC testing is still needed for hardware support and game capture.
