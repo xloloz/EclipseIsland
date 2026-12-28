@@ -1,0 +1,34 @@
+ECLIPSE ISLAND PRIVATE BETA — 6.1.8.50 TEST CHECKLIST
+Date:
+CPU / GPU / RAM (broad models):
+Windows 10 or 11, version:
+Monitor count, scaling:
+Spotify Free / Premium / not installed:
+
+[ ] First launch and individual license activation
+[ ] Clock guidance if Windows time is out of sync (do not intentionally change time)
+[ ] Automatic compatibility results; no unwanted installs
+[ ] Optional PawnIO install: valid signer, UAC and signed official edition
+[ ] CPU/GPU measurements or useful unsupported/denied status
+[ ] DirectX FPS permission prompt if required, no unsupported FPS guesses
+[ ] One screen: hides during game, Ctrl+Alt+E twice, restores after game
+[ ] Two screens: moves off detected game monitor; returns after exit
+[ ] Hide manually, then start/close game: stays hidden
+[ ] Spotify desktop song, cover, play/pause, local volume, available skip buttons
+[ ] Free account restrictions respected; other apps and master volume unchanged
+[ ] Compact island shows track, equalizer, and opens the six clearly labeled tabs
+[ ] Quick: system volume and microphone mute; use Display for unsupported brightness
+[ ] Wi-Fi and Bluetooth controls available or honest Windows settings fallback
+[ ] Tools: screen snip, Downloads folder, Clipboard and Notification settings
+[ ] Settings opens separate Control Center; no island panel scroll required
+[ ] Rapidly hover in and out and switch tabs; size and fade settle correctly
+[ ] Appearance: glass highlights and adaptive colors; disabling glass gives flat mode
+[ ] Motion off or Windows animation off: no island transition or moving visualizer
+[ ] Widgets: edit inside island, compact/comfortable density, empty layout, restore defaults
+[ ] Widget cards enable/disable, reorder, and persist after restart
+[ ] Control Center, existing preferences and signed updates remain functional
+
+Use normal gameplay for 5–10 minutes. No stress testing needed.
+Optional: Performance > Beta diagnostics > Copy local beta report.
+Remove any sensitive information before sharing. Note game, symptoms, steps,
+and whether issue happens on every launch. Send only to the developer.

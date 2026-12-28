@@ -5,6 +5,25 @@ using System.Linq;
 internal static class WidgetLayout
 {
     internal static readonly string[] DefaultOrder={"clock","music","gaming","weather","controls","updates"};
+    internal const string CompactKey="widgetCompactCards";
+    internal const double EditorHeight=354;
+    internal const double CalendarHeight=365;
+    internal static bool Compact(IReadOnlyDictionary<string,bool> prefs)=>prefs.TryGetValue(CompactKey,out bool value)&&value;
+    internal static bool IsEnabled(IReadOnlyDictionary<string,bool> prefs,string id)=>!prefs.TryGetValue(EnabledKey(id),out bool value)||value;
+    internal static double CardHeight(bool compact)=>compact?58:76;
+    internal static double HubHeight(int count,bool compact)=>Math.Max(145,82+Math.Ceiling(Math.Clamp(count,0,DefaultOrder.Length)/2d)*(CardHeight(compact)+6));
+    internal static bool Move(Dictionary<string,bool> prefs,string id,int direction)
+    {
+        if(direction!=1&&direction!=-1)return false;
+        var order=ReadOrder(prefs);int from=Array.IndexOf(order,id),to=from+direction;
+        if(from<0||to<0||to>=order.Length)return false;
+        (order[from],order[to])=(order[to],order[from]);SetOrder(prefs,order);return true;
+    }
+    internal static void Reset(Dictionary<string,bool> prefs)
+    {
+        foreach(var id in DefaultOrder)prefs.Remove(EnabledKey(id));
+        prefs.Remove(CompactKey);SetOrder(prefs,DefaultOrder);
+    }
     internal static string EnabledKey(string id)=>"widgetEnabled:"+id;
     private static string PositionKey(int rank,string id)=>"widgetRank:"+rank+":"+id;
     internal static string[] ReadOrder(IReadOnlyDictionary<string,bool> prefs)
