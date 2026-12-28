@@ -188,6 +188,7 @@ internal static class Program {
   return gate.ShowDialog()==true;
  }
  [STAThread] static void Main(string[] args) {
+  if(args.Length==2&&args[0]=="--workspace-test"){try{System.IO.File.WriteAllText(args[1],IslandWorkspace.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--dock-test"){try{System.IO.File.WriteAllText(args[1],EclipseDockWindow.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--island-presentation-test"){try{System.IO.File.WriteAllText(args[1],IslandPresentationTests.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--island-chrome-test"){try{System.IO.File.WriteAllText(args[1],IslandChrome.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
@@ -259,6 +260,7 @@ internal static class Program {
   var trackRow=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(4,4,4,4)};trackRow.Children.Add(new Border{CornerRadius=new CornerRadius(12),ClipToBounds=true,Child=art});trackRow.Children.Add(info);
   var idleMusicAccent=Color.FromRgb(158,155,172);
   var accent=new SolidColorBrush(idleMusicAccent);
+  Color artworkAccent=idleMusicAccent;int themeIndex=0;
   Color BrightAccent(byte r,byte g,byte b){double max=Math.Max(r,Math.Max(g,b));if(max<1)return Color.FromRgb(180,180,190);double scale=235/max;return Color.FromRgb((byte)Math.Clamp(r*scale,85,255),(byte)Math.Clamp(g*scale,85,255),(byte)Math.Clamp(b*scale,85,255));}
   UIElement MediaIcon(byte key,bool playing=false){
    string shape=key==0xB1?"M 3,3 L 5,3 5,17 3,17 Z M 17,3 L 6,10 17,17 Z":key==0xB0?"M 15,3 L 17,3 17,17 15,17 Z M 3,3 L 14,10 3,17 Z":playing?"M 5,3 L 8,3 8,17 5,17 Z M 12,3 L 15,3 15,17 12,17 Z":"M 5,3 L 17,10 5,17 Z";
@@ -316,8 +318,8 @@ internal static class Program {
   Button? playButton=null,previousButton=null,nextButton=null;
   void ApplyMediaArt(System.Windows.Media.Imaging.BitmapSource? image){
    if(art.Source==image)return;art.Source=compactArt.Source=image;
-   if(image==null){accent.Color=idleMusicAccent;return;}
-   void Tint(){if(art.Source!=image)return;try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(image,new ScaleTransform(1.0/image.PixelWidth,1.0/image.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);accent.Color=BrightAccent(data[2],data[1],data[0]);}catch{}}
+   if(image==null){artworkAccent=idleMusicAccent;return;}
+   void Tint(){if(art.Source!=image)return;try{var tiny=new System.Windows.Media.Imaging.TransformedBitmap(image,new ScaleTransform(1.0/image.PixelWidth,1.0/image.PixelHeight));var pixel=new System.Windows.Media.Imaging.FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);var data=new byte[4];pixel.CopyPixels(data,4,0);artworkAccent=BrightAccent(data[2],data[1],data[0]);}catch{}}
    if(image is System.Windows.Media.Imaging.BitmapImage bitmap&&bitmap.IsDownloading)bitmap.DownloadCompleted+=(_,_)=>Tint();else Tint();
   }
   void RenderTimeline(double position,double duration,bool canSeek){
@@ -541,7 +543,7 @@ internal static class Program {
   var settingsStore=new SettingsRecoveryStore(prefPath);
   var settingsLoad=settingsStore.Load();
   bool firstLaunch=settingsLoad.FirstLaunch;
-  var prefs=settingsLoad.Preferences;
+  var prefs=settingsLoad.Preferences;themeIndex=EclipseTheme.Selected(prefs);
   bool defaultsChanged=StartupReadiness.ApplyDefaults(prefs,firstLaunch);
   if(firstLaunch&&InitialReportingConsent){prefs["remoteDiagnostics"]=true;prefs["remoteBetaDiagnostics"]=true;defaultsChanged=true;}
   bool Enabled(string key)=>!prefs.TryGetValue(key,out bool value)||value;
@@ -1507,10 +1509,11 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   int selectedTab=0;Action<int>? resizeTab=null,revealTab=null;
   var quickPage=new IslandQuickControls{Visibility=Visibility.Collapsed};
   var dockPins=new DockPins(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"dock-pins.json"));
-  var toolsPage=IslandChrome.Tools();toolsPage.Visibility=Visibility.Collapsed;
-  var launcherTitle=IslandChrome.Label("Pinned apps",14);launcherTitle.Margin=new Thickness(3,5,3,0);toolsPage.Children.Add(launcherTitle);
+  var launcherPage=IslandChrome.Tools();
+  var launcherTitle=IslandChrome.Label("Pinned apps",14);launcherTitle.Margin=new Thickness(3,5,3,0);launcherPage.Children.Add(launcherTitle);
   var launcherStatus=IslandChrome.Label("Right-click a shortcut to edit it.",11,IslandChrome.Muted);
-  var launcherStrip=new DockPinStrip(dockPins,message=>launcherStatus.Text=message);toolsPage.Children.Add(launcherStrip);toolsPage.Children.Add(launcherStatus);window.Closed+=(_,_)=>launcherStrip.Detach();
+  var launcherStrip=new DockPinStrip(dockPins,message=>launcherStatus.Text=message);launcherPage.Children.Add(launcherStrip);launcherPage.Children.Add(launcherStatus);window.Closed+=(_,_)=>launcherStrip.Detach();
+  var toolsPage=new IslandWorkspace(launcherPage){Visibility=Visibility.Collapsed};window.Closed+=(_,_)=>toolsPage.Dispose();
   var tabButtons=new Button[6];
   void SelectTab(int index){
    selectedTab=index;var music=index==0?Visibility.Visible:Visibility.Collapsed;
@@ -1581,7 +1584,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   }
   resizeTab=index=>{
    if(!isExpanded)return;ApplyIslandSurface();
-   double h=index==0?222:index==1?WidgetHeight():index==3?GamingDashboard.ExpandedHeight:index==4?324:index==5?318:settingsHeight;
+   double h=index==0?222:index==1?WidgetHeight():index==3?GamingDashboard.ExpandedHeight:index==4?324:index==5?IslandWorkspace.ExpandedHeight:settingsHeight;
    double w=index==3?Math.Max(GamingDashboard.ExpandedWidth,IslandChrome.Width):index==2?settingsWidth:IslandChrome.Width;
    bubble.CornerRadius=new CornerRadius(12,12,22,22);ResizeIsland(w,h,index==2,MotionMs());
   };
@@ -1718,7 +1721,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    if(!window.IsVisible)return;
    double now=visualClock.Elapsed.TotalSeconds,dt=now-lastFrame;
    if(dt<((manualSafeMode||stabilityStage>0||(GamingReduced()))?.066:((profile==0||batteryReduced||(Enabled("smartPerformance")&&(resourcePressure||smartHealth.ResourcePressure)))?.033:isExpanded?.016:.033)))return;
-   if(!Enabled("adaptive")&&accent.Color!=Color.FromRgb(30,215,96))accent.Color=Color.FromRgb(30,215,96);
+   var desiredAccent=EclipseTheme.Resolve(themeIndex,artworkAccent,Enabled("adaptive"));if(accent.Color!=desiredAccent)accent.Color=desiredAccent;
    ApplyIslandSurface();
    double visualOpacity=Enabled("visualizer")&&MotionMs()>0?1:0;if(bars.Opacity!=visualOpacity)bars.Opacity=expandedBars.Opacity=visualOpacity;lastFrame=now;if(visualOpacity==0)return;
    dt=Math.Min(dt,.1);
@@ -1806,7 +1809,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   bool pasteMenuOpen=false;
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuOpeningEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=true;collapseTimer.Stop();}),true);
   bubble.AddHandler(System.Windows.Controls.ContextMenuService.ContextMenuClosingEvent,new ContextMenuEventHandler((_,_)=>{pasteMenuOpen=false;collapseTimer.Stop();collapseTimer.Start();}),true);
-  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen||shortcutPinned||gamePreviewPinned||hardwareConsentBusy)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin&&!quickPage.IsBusy) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
+  collapseTimer.Tick+=(_,_)=> { collapseTimer.Stop(); if(pasteMenuOpen||shortcutPinned||gamePreviewPinned||hardwareConsentBusy||toolsPage.IsBusy)return; if(!bubble.IsMouseOver&&!seeking&&!volume.IsMouseCaptureWithin&&!bubble.IsMouseCaptureWithin&&!quickPage.IsBusy) { System.Windows.Input.Keyboard.ClearFocus(); Expand(false); } else if(isExpanded&&!bubble.IsMouseOver) collapseTimer.Start(); };
   window.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape&&isExpanded){shortcutPinned=false;System.Windows.Input.Keyboard.ClearFocus();Expand(false);e.Handled=true;}};
   bubble.MouseEnter+=(_,_)=> { collapseTimer.Stop(); Expand(true); };
   bubble.MouseLeave+=(_,_)=> { collapseTimer.Stop(); collapseTimer.Start(); };
@@ -1838,6 +1841,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   window.Loaded+=(_,_)=>RefreshDock();window.IsVisibleChanged+=(_,_)=>{if(desktopDock!=null)desktopDock.Enable(DockEnabled());};
   window.Closed+=(_,_)=>{desktopDock?.Dispose();desktopDock=null;};
   using var tray=new Forms.NotifyIcon { Icon=System.Drawing.SystemIcons.Application, Text="Eclipse Island Alpha", Visible=true };
+  toolsPage.AlertRaised+=message=>{try{tray.ShowBalloonTip(5000,"Eclipse Island",message,Forms.ToolTipIcon.Info);}catch{}};
   using var menu=new Forms.ContextMenuStrip();
   menu.Items.Add("Show",null,(_,_)=>UserShow());
   menu.Items.Add("Hide",null,(_,_)=>UserHide());
@@ -1885,6 +1889,10 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
 
   var appearanceOld=TakePage(appearance);
   appearance.Children.Add(GroupCard("Island appearance","Customize the adaptive colors, glass highlights and motion. Eclipse also respects Windows animation settings.",FindOption(appearanceOld,"adaptive"),FindOption(appearanceOld,"glass"),FindOption(appearanceOld,"islandRichGlass"),FindOption(appearanceOld,"islandMotion"),FindOption(appearanceOld,"visualizer")));
+  var themeOptions=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};
+  var themeButtons=new List<Button>();
+  for(int i=0;i<EclipseTheme.Names.Length;i++){int id=i;var b=IslandChrome.Button(EclipseTheme.Names[i],33);themeButtons.Add(b);IslandChrome.Select(b,id==themeIndex);b.Click+=(_,_)=>{int old=themeIndex;EclipseTheme.Select(prefs,id);if(SavePrefs())themeIndex=id;else EclipseTheme.Select(prefs,old);for(int j=0;j<themeButtons.Count;j++)IslandChrome.Select(themeButtons[j],j==themeIndex);accent.Color=EclipseTheme.Resolve(themeIndex,artworkAccent,Enabled("adaptive"));ApplyIslandSurface();};themeOptions.Children.Add(b);}
+  appearance.Children.Add(GroupCard("Theme presets","Choose a color for the island and media progress. Adaptive follows artwork; glass can be disabled above.",themeOptions));
   appearance.Children.Add(GroupCard("Advanced graphics",null,Advanced("Experimental rendering",FindOption(appearanceOld,"skiaExperimental"))));
   AddRemaining(appearance,appearanceOld,"Additional appearance options");
 

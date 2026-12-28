@@ -65,6 +65,14 @@ jobs:
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Dock test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Dock tests failed: $($p.ExitCode)" }
+      - name: Test productivity workspace and theme policy
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-workspace-test.txt'
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--workspace-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Workspace test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Workspace tests failed: $($p.ExitCode)" }
       - name: Verify official PawnIO installer download without installing
         shell: pwsh
         run: |
@@ -278,7 +286,7 @@ jobs:
       - name: Additional Windows runner checks
         shell: pwsh
         run: |
-          $tests = @('--smoke-test','--beta48-policy-test','--spotify-audio-test','--readiness-test','--gaming-layout-test','--island-chrome-test','--island-presentation-test','--dock-test')
+          $tests = @('--smoke-test','--beta48-policy-test','--spotify-audio-test','--readiness-test','--gaming-layout-test','--island-chrome-test','--island-presentation-test','--dock-test','--workspace-test')
           foreach ($test in $tests) {
             $report = Join-Path $env:RUNNER_TEMP ("eclipse"+$test+".txt")
             $arguments = if ($test -eq '--smoke-test') { @($test) } else { @($test, ('"{0}"' -f $report)) }
@@ -289,13 +297,13 @@ jobs:
           }
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.51 desktop companion dock'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.52 productivity workspace'
     needs: [test, compatibility]
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.51'
+      BETA_VERSION: '6.1.8.52'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -335,8 +343,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Path kit | Out-Null
           Copy-Item beta-output/EclipseIsland.exe,beta-output/manifest.json,beta-output/manifest.sig kit/
-          Copy-Item standalone/BETA-51-START-HERE.txt kit/START-HERE.txt
-          Copy-Item standalone/BETA-51-CHECKLIST.txt kit/BETA-TEST-CHECKLIST.txt
+          Copy-Item standalone/BETA-52-START-HERE.txt kit/START-HERE.txt
+          Copy-Item standalone/BETA-52-CHECKLIST.txt kit/BETA-TEST-CHECKLIST.txt
           $zip = "EclipseIsland-Beta-$env:BETA_VERSION-Windows-x64.zip"
           Compress-Archive -Path kit/* -DestinationPath $zip -CompressionLevel Optimal
           Expand-Archive -Path $zip -DestinationPath verify-kit
@@ -351,6 +359,6 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig "EclipseIsland-Beta-$env:BETA_VERSION-Windows-x64.zip" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Optional bottom Eclipse Dock: native Start, five shared local app shortcut slots, paged open-window switcher, music, quick controls, settings, clock and battery status. Dock is off by default, hides during games/fullscreen and never replaces or edits the Windows taskbar. Shared shortcut launcher in Tools. All earlier island, widget and motion features retained. Previous activation, sensor setup, gaming auto-hide, Spotify Free/Premium support and widget preferences retained. Automated Windows runner checks pass before release; physical hardware, UAC and account coverage remain private beta test items. Existing signed updates and device verification preserved."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig "EclipseIsland-Beta-$env:BETA_VERSION-Windows-x64.zip" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Productivity workspace: five paged Tools sections for shared launcher, explicitly loaded Windows clipboard history, local drag-and-drop file shelf, focus timer, timed reminders, and Eclipse alerts with snooze/done. Six saved island theme presets including adaptive artwork. Shelf/timers/alerts are session-only; no background clipboard monitoring or cloud transfer. Optional companion dock, previous activation, sensor setup, gaming auto-hide, Spotify Free/Premium, and widget preferences retained. Automated Windows runner checks pass before release; physical clipboard, hardware, game and account compatibility remain private beta test items. Existing signed updates and device verification preserved."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
 
