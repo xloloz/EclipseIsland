@@ -51,16 +51,18 @@ async function github(e,path){
 }
 function reportSummary(x){return {number:x.number,kind:reportKind(x),version:String(x.body||'').match(/(?:^|\n)\s*(?:[-*]\s+)?(?:\*\*)?Version(?:\*\*)?\s*:\s*\x60?([^\r\n\x60*]+)/i)?.[1]?.trim().slice(0,60)||'—',createdAt:x.created_at,state:x.state};}
 async function reports(u,e,assertion){
- // A private service entrypoint keeps the existing GitHub credential in the receiver.
+ // A private service binding keeps the existing GitHub credential in the receiver.
  if(e.DIAGNOSTIC_READER){
   if(u.pathname==='/api/reports'){
    const page=integerPage(u.searchParams.get('page')),state=['open','closed'].includes(u.searchParams.get('state'))?u.searchParams.get('state'):'all';
-   const result=await e.DIAGNOSTIC_READER.listReports(state,page,assertion);
+   const response=await e.DIAGNOSTIC_READER.fetch(new Request("https://eclipse-owner.internal/__owner_reports?state="+state+"&page="+page,{headers:{"Cf-Access-Jwt-Assertion":assertion}}));
+   if(!response.ok)throw Error("Private reports unavailable");const result=await response.json();
    return json({configured:true,rows:result.rows,page,hasMore:result.hasMore});
   }
   const n=u.pathname.match(/^\/api\/reports\/([1-9][0-9]{0,9})$/)?.[1];if(!n)return json({error:'Not found'},404);
-  const result=await e.DIAGNOSTIC_READER.getReport(Number(n),assertion);
-  return result?json(result):json({error:'Report not found'},404);
+  const response=await e.DIAGNOSTIC_READER.fetch(new Request("https://eclipse-owner.internal/__owner_reports/"+n,{headers:{"Cf-Access-Jwt-Assertion":assertion}}));
+  if(response.status===404)return json({error:"Report not found"},404);
+  if(!response.ok)throw Error("Private reports unavailable");return json(await response.json());
  }
  if(!e.REPORT_READ_TOKEN||e.REPORT_REPO!=='xloloz/EclipseDiagnostics')return json({configured:false,rows:[]});
  const repo=(await github(e,'')).data;

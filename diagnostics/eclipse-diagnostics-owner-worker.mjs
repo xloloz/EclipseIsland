@@ -107,7 +107,7 @@ const ingest = {
  }
 };
 
-// RPC methods are internal-only. Independently verify the signed owner Access assertion.
+// Internal report requests require the private service host and a signed owner Access assertion.
 const dec=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 async function authorized(r,e){try{
  const t=r.headers.get('Cf-Access-Jwt-Assertion'); if(!t||!e.ACCESS_AUD||!e.ACCESS_TEAM_DOMAIN||!e.OWNER_EMAIL)return false;
@@ -124,7 +124,6 @@ async function authorizeOwnerReport(env,assertion){
  let config;try{config=JSON.parse(env.OWNER_REPORT_ACCESS);}catch{throw Error("Owner report access not configured");}
  if(typeof assertion!=="string"||!assertion||assertion.length>16384||!await authorized({headers:new Headers({"Cf-Access-Jwt-Assertion":assertion})},config))throw Error("Owner report access denied");
 }
-import { WorkerEntrypoint } from "cloudflare:workers";
 const OWNER_REPO = "xloloz/EclipseDiagnostics";
 const ownerReportKind = x => x && !x.pull_request && typeof x.title==="string" ?
  /^Eclipse beta performance [A-F0-9]{64}$/.test(x.title)?"Performance":/^Eclipse crash report [A-F0-9]{64}$/.test(x.title)?"Crash":null : null;
@@ -144,24 +143,26 @@ async function checkOwnerRepo(env){
  const {data}=await ownerGitHub(env,"");
  if(data.private!==true||data.full_name?.toLowerCase()!==OWNER_REPO.toLowerCase())throw Error("Private repository required");
 }
-export default class DiagnosticsReceiver extends WorkerEntrypoint {
- async fetch(request){return await ingest.fetch(request,this.env);}
-
- async listReports(state,page,assertion){
-  await authorizeOwnerReport(this.env,assertion);
-  state=["open","closed"].includes(state)?state:"all";
-  if(!Number.isSafeInteger(page)||page<1||page>10000)throw Error("Invalid page");
-  await checkOwnerRepo(this.env);
-  const {data,hasMore}=await ownerGitHub(this.env,"/issues?state="+state+"&sort=created&direction=desc&per_page=8&page="+page);
-  if(!Array.isArray(data))throw Error("Invalid reports response");
-  return {rows:data.filter(ownerReportKind).map(ownerReportSummary),hasMore};
- }
- async getReport(number,assertion){
-  await authorizeOwnerReport(this.env,assertion);
-  if(!Number.isSafeInteger(number)||number<1||number>9999999999)throw Error("Invalid issue number");
-  await checkOwnerRepo(this.env);
-  const {data:x}=await ownerGitHub(this.env,"/issues/"+number);
-  if(!ownerReportKind(x))return null;
-  return {...ownerReportSummary(x),body:String(x.body||"").slice(0,24000)};
- }
-}
+const reportJson=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+export default {async fetch(request,env){
+ const u=new URL(request.url);
+ if(u.origin!=="https://eclipse-owner.internal"||request.method!=="GET"||!(u.pathname==="/__owner_reports"||u.pathname.startsWith("/__owner_reports/")))return ingest.fetch(request,env);
+ try{await authorizeOwnerReport(env,request.headers.get("Cf-Access-Jwt-Assertion"));}catch{return reportJson({error:"Access denied"},403);}
+ try{
+  if(u.pathname==="/__owner_reports"){
+   let state=u.searchParams.get("state");state=["open","closed"].includes(state)?state:"all";
+   const page=Number(u.searchParams.get("page")||1);
+   if(!Number.isSafeInteger(page)||page<1||page>10000)return reportJson({error:"Invalid page"},400);
+   await checkOwnerRepo(env);
+   const {data,hasMore}=await ownerGitHub(env,"/issues?state="+state+"&sort=created&direction=desc&per_page=8&page="+page);
+   if(!Array.isArray(data))throw Error("Invalid reports response");
+   return reportJson({rows:data.filter(ownerReportKind).map(ownerReportSummary),hasMore});
+  }
+  const n=u.pathname.match(/^\/__owner_reports\/([1-9][0-9]{0,9})$/)?.[1];
+  if(!n)return reportJson({error:"Not found"},404);
+  await checkOwnerRepo(env);
+  const {data:x}=await ownerGitHub(env,"/issues/"+n);
+  if(!ownerReportKind(x))return reportJson({error:"Report not found"},404);
+  return reportJson({...ownerReportSummary(x),body:String(x.body||"").slice(0,24000)});
+ }catch{return reportJson({error:"Private reports unavailable"},503);}
+}};
