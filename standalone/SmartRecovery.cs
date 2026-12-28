@@ -58,8 +58,13 @@ internal sealed class SettingsRecoveryStore
     private static Dictionary<string, bool> Conservative(Dictionary<string, bool>? source)
     {
         var values = source == null ? new Dictionary<string, bool>() : new Dictionary<string, bool>(source);
-        foreach (var key in new[] { "remoteDiagnostics", "remoteBetaDiagnostics", "autoCity", "windowsLocation", "autoWeather", "spotifyWindowsFallback" })
+        foreach (var key in new[] { "remoteDiagnostics", "remoteBetaDiagnostics", "remoteHealthSummary", "shareTesterPresence", "presenceClearPending", "autoCity", "windowsLocation", "autoWeather", "spotifyWindowsFallback" })
             values[key] = false;
+        // Never restore stale presence consent. Queue an authenticated deletion only if
+        // the recovered copy had previously opted in or recorded an unfinished deletion.
+        values["presenceClearPending"] = source != null &&
+            ((source.TryGetValue("shareTesterPresence", out var shared) && shared) ||
+             (source.TryGetValue("presenceClearPending", out var pending) && pending));
         return values;
     }
 
@@ -151,7 +156,7 @@ internal sealed class SettingsRecoveryStore
             var store = new SettingsRecoveryStore(file);
             if (!store.Load().FirstLaunch) throw new InvalidOperationException("Fresh install detection failed.");
             var prefs = new Dictionary<string, bool> { ["visualizer"] = false, ["gameReduction:rocketleague"] = false,
-                ["gamingLiveTemperature"] = true, ["remoteDiagnostics"] = true, ["remoteBetaDiagnostics"] = true, ["autoCity"] = true,
+                ["gamingLiveTemperature"] = true, ["remoteDiagnostics"] = true, ["remoteBetaDiagnostics"] = true, ["remoteHealthSummary"] = true, ["shareTesterPresence"] = true, ["autoCity"] = true,
                 ["windowsLocation"] = true, ["autoWeather"] = true, ["spotifyWindowsFallback"] = true };
             if (!store.Save(prefs).BackupSaved || !store.Export(prefs)) throw new InvalidOperationException("Backups failed.");
             var normal = new SettingsRecoveryStore(file).Load();
@@ -162,7 +167,7 @@ internal sealed class SettingsRecoveryStore
             var recovered = store.Load();
             if (!recovered.Recovered || recovered.FirstLaunch || recovered.Preferences["visualizer"] ||
                 recovered.Preferences["gameReduction:rocketleague"] || !recovered.Preferences["gamingLiveTemperature"] ||
-                recovered.Preferences["remoteDiagnostics"] || recovered.Preferences["remoteBetaDiagnostics"] || recovered.Preferences["autoCity"] ||
+                recovered.Preferences["remoteDiagnostics"] || recovered.Preferences["remoteBetaDiagnostics"] || recovered.Preferences["remoteHealthSummary"] || recovered.Preferences["shareTesterPresence"] || !recovered.Preferences["presenceClearPending"] || recovered.Preferences["autoCity"] ||
                 recovered.Preferences["windowsLocation"] || recovered.Preferences["autoWeather"] ||
                 recovered.Preferences["spotifyWindowsFallback"] || Directory.GetFiles(dir, "settings.json.invalid-*").Length != 1 ||
                 !store.Save(recovered.Preferences).BackupSaved)
@@ -188,13 +193,51 @@ internal sealed class ModuleRecovery
     internal enum Module { Media, Audio, Games, System, Components, Gpu, Temperature }
     private sealed class State
     {
-        internal bool Busy;
-        internal int Failures, Recoveries;
+        internal bool Busy, Stalled;
+        internal int Failures, Recoveries, TotalFailures, Stalls;
+        internal System.Threading.CancellationTokenSource? Cancellation;
+        internal System.Threading.Tasks.Task? CancelTask;
         internal long RetryAfter, Started;
         internal string Last = "Not sampled";
     }
     private readonly Dictionary<Module, State> states = new();
     private readonly Func<long> clock;
+    private readonly Queue<string> history = new();
+    private static readonly string[] Labels = { "Music session", "Audio readings", "Game detection", "System telemetry", "Component counters", "GPU counters", "Temperature sensors" };
+    private void Event(Module module, string message)
+    {
+        if (history.Count >= 16) history.Dequeue();
+        history.Enqueue(Labels[(int)module]+": "+message);
+    }
+    internal string RecentEvents()=>history.Count==0?"No module events recorded this session.":string.Join("\n",history.Reverse());
+    internal int StalledCount=>states.Values.Count(s=>s.Busy&&s.Stalled);
+    internal int FaultedCount=>states.Values.Count(s=>s.Failures>0);
+    internal int RecoveryCount=>states.Values.Sum(s=>s.Recoveries);
+    internal int RepeatedFaults=>states.Values.Count(s=>s.Failures>=3);
+    internal int TotalFailures=>states.Values.Sum(s=>s.TotalFailures);
+    internal int TotalStalls=>states.Values.Sum(s=>s.Stalls);
+    private static long Timeout(Module module)=>module switch { Module.Components or Module.Gpu or Module.Temperature=>60000, _=>20000 };
+    internal System.Threading.CancellationToken Token(Module module)=>states[module].Cancellation?.Token??System.Threading.CancellationToken.None;
+    internal void Poll(bool enabled)
+    {
+        long now=clock();
+        foreach(var (module,s) in states)
+        {
+            if(!s.Busy||now-s.Started<Timeout(module))continue;
+            if(!s.Stalled)
+            {
+                s.Stalled=true;s.Stalls=Math.Min(100000,s.Stalls+1);
+                Event(module,"Slow/stalled read detected");
+            }
+            // Only the cancellable music API receives a cooperative cancellation.
+            // Never unlock a probe or attempt an overlapping native read.
+            if(enabled&&s.Cancellation!=null&&s.CancelTask==null)
+            {
+                s.CancelTask=s.Cancellation.CancelAsync();
+                Event(module,"Cancellation requested; waiting for completion");
+            }
+        }
+    }
     internal ModuleRecovery(Func<long>? clock = null)
     {
         this.clock = clock ?? (() => Environment.TickCount64);
@@ -204,24 +247,38 @@ internal sealed class ModuleRecovery
     {
         var s = states[module]; long now = clock();
         if (s.Busy || (enabled && now < s.RetryAfter)) return false;
-        s.Busy = true; s.Started = now;
+        s.Busy = true; s.Stalled = false; s.Started = now;
+        if(module==Module.Media && enabled) s.Cancellation=new System.Threading.CancellationTokenSource();
         return true;
     }
     internal void Success(Module module, string status = "Last read succeeded")
     {
         var s = states[module];
-        if (s.Failures > 0) s.Recoveries++;
+        if (s.Failures > 0 || s.Stalled)
+        { s.Recoveries=Math.Min(100000,s.Recoveries+1);Event(module,"Read restored"); }
         s.Failures = 0; s.RetryAfter = 0; s.Last = status;
     }
     internal void Failure(Module module, Exception error)
     {
         var s = states[module];
         s.Failures = Math.Min(6, s.Failures + 1);
+        s.TotalFailures=Math.Min(100000,s.TotalFailures+1);
+        if(s.Failures<=3||s.Failures==6&&s.TotalFailures%10==0)
+            Event(module,s.Failures>=3?"Repeated read failure":"Read failed; retry scheduled");
         long delay = s.Failures switch { 1 => 2000, 2 => 5000, 3 => 15000, 4 => 30000, _ => 120000 };
         s.RetryAfter = clock() + delay;
         s.Last = "Last error: " + error.GetType().Name;
     }
-    internal void End(Module module) { states[module].Busy = false; }
+    internal void End(Module module)
+    {
+        var s=states[module];s.Busy=false;s.Stalled=false;
+        var c=s.Cancellation;var task=s.CancelTask;s.Cancellation=null;s.CancelTask=null;
+        if(c!=null)
+        {
+            if(task==null)c.Dispose();
+            else _=task.ContinueWith(t=>{_ = t.Exception;c.Dispose();},System.Threading.Tasks.TaskScheduler.Default);
+        }
+    }
     internal void RetryEligible()
     {
         foreach (var s in states.Values) if (!s.Busy && s.Failures > 0) s.RetryAfter = 0;
@@ -235,14 +292,14 @@ internal sealed class ModuleRecovery
     }
     internal string Details(bool enabled)
     {
-        var labels = new[] { "Music session", "Audio readings", "Game detection", "System telemetry", "Component counters", "GPU counters", "Temperature sensors" };
+        
         long now = clock();
         return string.Join("\n", states.Select(p =>
         {
             var s = p.Value;
-            string status = s.Busy ? (now - s.Started >= 15000 ? "Still reading · no overlapping retry" : "Reading…") :
+            string status = s.Busy ? (s.Stalled ? (s.CancelTask!=null?"Cancelling stalled read · no overlapping retry":"Slow/stalled · waiting for native read") : "Reading…") :
                 s.Failures > 0 && enabled && now < s.RetryAfter ? $"Retry eligible in {Math.Ceiling((s.RetryAfter - now) / 1000d):0}s" : s.Last;
-            return $"{labels[(int)p.Key]} · {status}";
+            return $"{Labels[(int)p.Key]} · {status}";
         }));
     }
     internal static string SelfTest()
@@ -267,6 +324,20 @@ internal sealed class ModuleRecovery
         recovery.End(m); recovery.RetryEligible();
         if (!recovery.Begin(m, true)) throw new InvalidOperationException("Explicit retry did not release cooldown.");
         recovery.End(m);
-        return "Module isolation, no concurrent retries, bounded backoff, success reset, normal absence, opt-out, and explicit retry passed (simulated clock).";
+        var monitor=new ModuleRecovery(()=>now);
+        if(!monitor.Begin(Module.Media,true)||!monitor.Begin(Module.Temperature,true))throw new InvalidOperationException("Health fixtures");
+        now+=21000;monitor.Poll(false);
+        if(monitor.StalledCount!=1||monitor.Token(Module.Media).IsCancellationRequested||monitor.Begin(Module.Media,true))throw new InvalidOperationException("Stall and opt-out guard");
+        monitor.Poll(true);
+        if(!monitor.Token(Module.Media).IsCancellationRequested||monitor.Begin(Module.Media,true)||monitor.StalledCount!=1)throw new InvalidOperationException("Cooperative cancellation and no overlap");
+        monitor.Failure(Module.Media,new OperationCanceledException());monitor.End(Module.Media);
+        now+=2000;if(!monitor.Begin(Module.Media,true))throw new InvalidOperationException("Cancelled operation retry");
+        monitor.Success(Module.Media);monitor.End(Module.Media);
+        now+=40000;monitor.Poll(true);
+        if(monitor.StalledCount!=1||monitor.Begin(Module.Temperature,true)||monitor.Token(Module.Temperature).CanBeCanceled)throw new InvalidOperationException("Native stall guard");
+        monitor.Success(Module.Temperature);monitor.End(Module.Temperature);
+        if(monitor.StalledCount!=0||monitor.RecoveryCount!=2||monitor.TotalFailures!=1)throw new InvalidOperationException("Health recovery count");
+        return "Module isolation, bounded backoff, cancellation of stalled media, native no-overlap guard, opt-out, health counts and retry passed (simulated clock).";
     }
 }
+

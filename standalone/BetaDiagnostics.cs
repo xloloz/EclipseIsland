@@ -161,10 +161,10 @@ internal sealed class BetaDiagnostics
         return (desktop&&gaming)||new[]{Activity.Desktop,Activity.DesktopReduced,Activity.Gaming,Activity.GamingReduced}
             .Any(m=>GetUsage(m) is var u&&u.Enough&&u.Seconds>=120);
     }
-    internal string UploadJson(Version version,Version windows,string reportId)
+    internal string UploadJson(Version version,Version windows,string reportId,SmartHealthReport? health=null)
     {
         var modes=new[]{Activity.Desktop,Activity.DesktopReduced,Activity.Gaming,Activity.GamingReduced};
-        return System.Text.Json.JsonSerializer.Serialize(new{
+        var data=new{
             kind="beta-performance",schemaVersion=1,reportId,version=version.ToString(),
             windowsBuild=windows.ToString(),cpuVendor=cpu.ToString(),logicalProcessors=processors,
             gpuVendors=gpuInventoryChecked?(int)gpus:-1,
@@ -181,7 +181,12 @@ internal sealed class BetaDiagnostics
                     avgRamMb=u.AvgRamMb is double r?Math.Round(r,1):(double?)null,
                     peakRamMb=u.PeakRamMb is double q?Math.Round(q,1):(double?)null};
             }).ToArray()
-        });
+        };
+        if(health==null)return System.Text.Json.JsonSerializer.Serialize(data);
+        var json=System.Text.Json.JsonSerializer.SerializeToNode(data)!.AsObject();
+        json["schemaVersion"]=2;
+        json["health"]=System.Text.Json.JsonSerializer.SerializeToNode(health);
+        return json.ToJsonString();
     }
     internal static string SelfTest()
     {
@@ -215,3 +220,4 @@ internal sealed class BetaDiagnostics
         return "Beta diagnostics: AMD/Intel/NVIDIA category fixtures, weighted usage, gaming transitions, pause and invalid interval guards, reset, report privacy, optional statuses, and real Windows process telemetry passed.";
     }
 }
+

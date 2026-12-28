@@ -36,7 +36,7 @@ async function testers(u,e,now){
  try{rows=(await e.DB.prepare(cols+',a.first_observed_at,a.last_verified_at FROM licenses l LEFT JOIN owner_tester_activity a ON a.license_id=l.id'+end).bind(...args,(page-1)*6).all()).results;}
  catch(err){if(!missingHistory(err))throw err;historyConfigured=false;rows=(await e.DB.prepare(cols+',NULL AS first_observed_at,NULL AS last_verified_at FROM licenses l'+end).bind(...args,(page-1)*6).all()).results;}
  // Presence is deliberately separate from mandatory license-verification history.
- const latestVersion=/^\d{1,3}(\.\d{1,3}){3}$/.test(e.LATEST_BETA_VERSION||'')?e.LATEST_BETA_VERSION:'6.1.8.46';
+ const latestVersion=/^\d{1,3}(\.\d{1,3}){3}$/.test(e.LATEST_BETA_VERSION||'')?e.LATEST_BETA_VERSION:'6.1.8.47';
  let presenceConfigured=true,presenceCounts={online:0,idle:0,offline:0,unknown:counts.active||0};
  const freshness=now-360,retention=now-30*86400;
  try{

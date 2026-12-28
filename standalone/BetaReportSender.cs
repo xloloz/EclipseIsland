@@ -34,7 +34,7 @@ internal sealed class BetaReportSender
             ticks>now.Ticks-TimeSpan.FromMinutes(30).Ticks;
     }
     internal async Task Tick(bool consent,bool configured,bool monitoring,BetaDiagnostics data,Version version,Version windows,
-        Func<Uri> endpoint,Action<HttpRequestMessage> auth,Func<string,CancellationToken,Task<HttpResponseMessage>>? relay=null)
+        Func<Uri> endpoint,Action<HttpRequestMessage> auth,Func<string,CancellationToken,Task<HttpResponseMessage>>? relay=null,SmartHealthReport? health=null)
     {
         if(busy)return;
         if(!consent){CancelPending();Status="Performance reporting off";return;}
@@ -53,7 +53,7 @@ internal sealed class BetaReportSender
             var uri=endpoint();
             if(!ValidEndpoint(uri)){Status="Invalid HTTPS receiver";return;}
             pendingId??=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            pendingBody??=data.UploadJson(version,windows,pendingId);
+            pendingBody??=data.UploadJson(version,windows,pendingId,health);
             string reportId=pendingId,body=pendingBody;
             nextAttempt=now.AddMinutes(10);
             Status="Sending performance summary…";
@@ -143,6 +143,15 @@ internal sealed class BetaReportSender
         Require(beta.ReadyToShare(),"Stable samples not scheduled");
         string id=new string('A',64),json=beta.UploadJson(version,windows,id);
         Require(!json.Contains("SECRET")&&!json.Contains("PRIVATE")&&json.Contains("\"schemaVersion\":1")&&json.Contains("\"gpuVendors\":4"),"Privacy/schema failed");
+        string withHealth=beta.UploadJson(version,windows,id,new SmartHealthReport(2,1,1,3,4,5));
+        using(var baseline=JsonDocument.Parse(json))
+        using(var extended=JsonDocument.Parse(withHealth)){
+            Require(!baseline.RootElement.TryGetProperty("health",out _),"Health must not be sent by default");
+            var counts=extended.RootElement.GetProperty("health");
+            Require(extended.RootElement.GetProperty("schemaVersion").GetInt32()==2&&counts.EnumerateObject().Count()==6&&
+                counts.GetProperty("moduleFailures").GetInt32()==2&&counts.GetProperty("uiDelayEvents").GetInt32()==5&&
+                !withHealth.Contains("SECRET")&&!withHealth.Contains("PRIVATE"),"Numeric-only health schema");
+        }
         using var fake=new FakeHandler();using var http=new HttpClient(fake);
         var uri=new Uri("https://example.invalid/report");
         void Auth(HttpRequestMessage request){request.Headers.Add("CF-Access-Client-Id","fixture.access");request.Headers.Add("CF-Access-Client-Secret","fixture-only");}
@@ -165,3 +174,4 @@ internal sealed class BetaReportSender
         return "Performance reporting: explicit consent/pause gates, stable samples, limited schema, HTTPS, credential headers, matching acceptance, legacy receiver and redirect handling passed (simulated HTTP).";
     }
 }
+

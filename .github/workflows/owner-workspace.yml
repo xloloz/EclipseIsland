@@ -10,6 +10,7 @@ on:
       - 'diagnostics/eclipse-licensing-worker.mjs'
       - 'tests/tester-presence.mjs'
       - 'tests/tester-presence.py'
+      - 'tests/smart-health-receiver.mjs'
       - 'tests/owner-workspace.mjs'
       - 'tests/owner-history.py'
       - '.github/workflows/owner-workspace.yml'
@@ -28,3 +29,4 @@ jobs:
       - run: python3 tests/owner-history.py
       - run: node tests/tester-presence.mjs
       - run: python3 tests/tester-presence.py
+      - run: node tests/smart-health-receiver.mjs

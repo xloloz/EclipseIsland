@@ -148,6 +148,16 @@ jobs:
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Smart Recovery test timed out' }
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Smart Recovery test failed, exit $($p.ExitCode)" }
+      - name: Test smart health resource, sensor and stall guards
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-smart-health-test.txt'
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--smart-health-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Smart health test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Smart health test failed, exit $($p.ExitCode)" }
+          node tests/smart-health-receiver.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Health receiver test failed' }
       - name: Test Spotify-only session selection and bridge isolation
         shell: pwsh
         run: |
@@ -219,13 +229,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.46 opt-in live tester presence'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.47 smart health monitoring'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.46'
+      BETA_VERSION: '6.1.8.47'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -261,6 +271,6 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Optional Privacy-first live tester presence: app open or idle, installed version and heartbeat status for the owner dashboard. Off by default; enable from Security only if you choose. No user activity, game names or diagnostic identity. Signed update and existing license checks unchanged."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Smart Health Monitor in Recovery: detects stalled probes, repeated failures, sustained Eclipse CPU/RAM load and loss of previously available sensor readings. Cooperative music read cancellation and bounded native retry safeguards; no overlapping native probes or automatic driver changes. Optional anonymous numeric health counts require separate consent and use the existing performance report. Live tester presence, signed updates and existing license checks remain intact."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
 

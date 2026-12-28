@@ -6,6 +6,7 @@ const MODES = ["Desktop","DesktopReduced","Gaming","GamingReduced"];
 const BETA_KEYS = ["kind","schemaVersion","reportId","version","windowsBuild","cpuVendor","logicalProcessors",
  "gpuVendors","ramGb","installation","audio","rendererTier","driver","gpuCounters","cpuTemperature",
  "gpuTemperature","presentFps","startupSeconds","modes"];
+const HEALTH_KEYS = ["moduleFailures","moduleRecoveries","stalledReads","sustainedLoadEvents","sensorLossEvents","uiDelayEvents"];
 const MODE_KEYS = ["mode","samples","seconds","avgCpu","peakCpu","avgRamMb","peakRamMb"];
 function exactKeys(obj, keys) {
  return obj && typeof obj==="object" && !Array.isArray(obj) &&
@@ -17,7 +18,8 @@ function optional(v,min,max){return v===null||number(v,min,max);}
 function version(v){return typeof v==="string"&&/^\d{1,10}(\.\d{1,10}){1,3}$/.test(v);}
 function validId(v){return typeof v==="string"&&/^[A-F0-9]{64}$/.test(v);}
 function validBeta(d){
- if(!exactKeys(d,BETA_KEYS)||d.kind!=="beta-performance"||d.schemaVersion!==1||
+ if(!d||!exactKeys(d,d.schemaVersion===2?[...BETA_KEYS,"health"]:BETA_KEYS)||d.kind!=="beta-performance"||![1,2].includes(d.schemaVersion)||
+    (d.schemaVersion===2&&(!exactKeys(d.health,HEALTH_KEYS)||!HEALTH_KEYS.every(k=>int(d.health[k],0,100000))))||
     !validId(d.reportId)||!version(d.version)||!version(d.windowsBuild)||
     !["Unknown","AMD","Intel","NVIDIA","Qualcomm","Other"].includes(d.cpuVendor)||
     !int(d.logicalProcessors,0,65536)||!int(d.gpuVendors,-1,31)||
@@ -56,6 +58,10 @@ function betaBody(d){
    (m.samples===0?" | — | — | Waiting for samples |":" | "+fmt(m.avgCpu,2)+"% / "+fmt(m.peakCpu,2)+
     "% | "+fmt(m.avgRamMb,0)+" / "+fmt(m.peakRamMb,0)+" MB | "+fmt(m.seconds,0)+"s / "+m.samples+
     " intervals"+(m.samples>=3&&m.seconds>=30?"":" (limited sample)")+" |")),
+  ...(d.schemaVersion===2?["","## Optional anonymous health counts",
+   "Module read failures: "+d.health.moduleFailures,"Module recoveries: "+d.health.moduleRecoveries,
+   "Stalled reads detected: "+d.health.stalledReads,"Sustained app load events: "+d.health.sustainedLoadEvents,
+   "Sensor reading losses: "+d.health.sensorLossEvents,"UI dispatch delays (after recovery): "+d.health.uiDelayEvents]:[]),
   "", "Observed session intervals, not stress tests or guaranteed performance. Game and sensor-helper usage are excluded.",
   "This report contains only the allowlisted summary fields; raw inventory, device/account names and tokens are not included."
  ].join("\n");
