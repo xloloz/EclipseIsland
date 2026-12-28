@@ -39,6 +39,15 @@ jobs:
           $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList '--smoke-test' -PassThru
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Exit timed out' }
           if ($p.ExitCode -ne 0) { throw "Exit code $($p.ExitCode)" }
+      - name: Test responsive desktop Control Center layout
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'eclipse-control-center-layout-test.txt'
+          Remove-Item $report -ErrorAction SilentlyContinue
+          $p = Start-Process ./alpha-output/EclipseIsland.exe -ArgumentList @('--control-center-layout-test', ('"{0}"' -f $report)) -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Control Center layout test timed out' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw "Control Center layout failed, exit $($p.ExitCode)" }
       - name: Test authenticated owner navigation
         shell: pwsh
         run: |
@@ -200,13 +209,13 @@ jobs:
           path: alpha-output/
   publish-beta:
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.44 adaptive owner dashboard fit'
+      github.event_name == 'push' && github.ref == 'refs/heads/standalone-alpha' && github.event.head_commit.message == 'Publish signed Alpha 8.45 desktop Control Center redesign'
     needs: test
     runs-on: windows-latest
     permissions:
       contents: write
     env:
-      BETA_VERSION: '6.1.8.44'
+      BETA_VERSION: '6.1.8.45'
       GH_REPO: xloloz/EclipseIsland
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -242,5 +251,6 @@ jobs:
       - name: Publish beta only
         shell: pwsh
         run: |
-          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Owner Center now automatically expands to a larger monitor-aware Control Center window and fits the authenticated dashboard to the available viewport, including dynamically loaded license rows. Fit is on by default and updates on resize and content changes; a fit toggle restores actual size. Extremely long lists remain scrollable at the browser minimum zoom rather than being clipped. Secure external Google OAuth, Windows-encrypted session restoration, owner entitlement, signed updates and existing modules are unchanged."
+          gh release create "standalone-beta-$env:BETA_VERSION" beta-output/EclipseIsland.exe beta-output/manifest.json beta-output/manifest.sig --target "$env:GITHUB_SHA" --prerelease --latest=false --title "Eclipse Island Beta $env:BETA_VERSION" --notes "Redesigned full Control Center with a dedicated dark desktop header, wider navigation, responsive two-column settings cards, a pinned save bar and monitor-aware sizing. The compact island retains its existing layout. Settings, permissions, secure owner login and adaptive owner dashboard fitting are unchanged. Includes native WPF layout regression tests; signed update verification is unchanged."
           if ($LASTEXITCODE -ne 0) { throw 'Beta publishing failed' }
+

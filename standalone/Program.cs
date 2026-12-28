@@ -9,6 +9,7 @@ using RecoveryModule = ModuleRecovery.Module;
 using Windows.Media.Control;
 using System.Linq;
 using System.Collections.Generic;
+using EclipseDesktop;
 internal static class Program {
  [System.Runtime.InteropServices.DllImport("user32.dll")]
  static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
@@ -190,6 +191,7 @@ internal static class Program {
   if(args.Length==2&&args[0]=="--readiness-test"){try{System.IO.File.WriteAllText(args[1],StartupReadiness.SelfTest()+"\n"+PermanentUpdateTarget.SelfTest()+"\n"+SensorAccessSession.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==3&&args[0]=="--apply-update"){ApplyUpdate(args[1],args[2]);return;}
   if(args.Length==2&&args[0]=="--temperature-test"){try{System.IO.File.WriteAllText(args[1],TemperatureSensorEngine.IntegrationTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+  if(args.Length==2&&args[0]=="--control-center-layout-test"){try{System.IO.File.WriteAllText(args[1],ControlCenterChrome.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--gaming-layout-test"){try{System.IO.File.WriteAllText(args[1],GamingDashboard.SelfTest());}catch(Exception e){System.IO.File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
   if(args.Length==2&&args[0]=="--frame-capture-test"){System.IO.File.WriteAllText(args[1],NativeFrameCapture.IntegrationTest());return;}
   if(args.Length==2&&args[0]=="--component-sensor-test"){System.IO.File.WriteAllText(args[1],ComponentSensorEngine.IntegrationTest());return;}
@@ -555,7 +557,7 @@ internal static class Program {
   Action? refreshBudget=null;
   var options=new StackPanel();
   bool manualSafeMode=Array.Exists(args,a=>a=="--safe-mode");
-  var appearance=new StackPanel();var hardware=new StackPanel();var compatibility=new StackPanel();var performance=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};var cpuCard=new TelemetryCard("System CPU",Color.FromRgb(116,183,255));
+  var appearance=new ControlCenterPage();var hardware=new ControlCenterPage();var compatibility=new ControlCenterPage{AllowColumns=false};var performance=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};var cpuCard=new TelemetryCard("System CPU",Color.FromRgb(116,183,255));
   var ramCard=new TelemetryCard("System memory",Color.FromRgb(141,220,173));
   hardware.Children.Add(cpuCard);hardware.Children.Add(ramCard);hardware.Children.Add(performance);
   bool resourcePressure=false,batteryReduced=false;
@@ -833,8 +835,8 @@ internal static class Program {
   window.Closed+=(_,_)=>autoInstallTimer.Stop();
   if(!Array.Exists(args,a=>a=="--smoke-test")){var initialCheck=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};initialCheck.Tick+=async (_,_)=>{initialCheck.Stop();if(Enabled("autoCheck"))await CheckUpdate();};initialCheck.Start();window.Closed+=(_,_)=>initialCheck.Stop();}
   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(hide);actions.Children.Add(exit);settingsPage.Children.Add(actions);hide.Width=110;exit.Width=110;
-  var updateSection=new StackPanel();while(settingsPage.Children.Count>1){var child=settingsPage.Children[1];settingsPage.Children.RemoveAt(1);updateSection.Children.Add(child);}updateSection.Children.Remove(actions);updateSection.Children.Insert(0,options);
-  var intelligence=new StackPanel{Visibility=Visibility.Collapsed};
+  var updateSection=new ControlCenterPage();while(settingsPage.Children.Count>1){var child=settingsPage.Children[1];settingsPage.Children.RemoveAt(1);updateSection.Children.Add(child);}updateSection.Children.Remove(actions);updateSection.Children.Insert(0,options);
+  var intelligence=new ControlCenterPage{Visibility=Visibility.Collapsed};
   intelligence.Children.Add(new TextBlock{Text="Eclipse Intelligence · offline diagnostics",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,6,0,6)});
   var advice=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6),Text="Analyze this PC for local recommendations. No information is uploaded."};intelligence.Children.Add(advice);
   var analyze=new Button{Content="Analyze my PC",Width=180,Margin=new Thickness(0,4,0,4)};Round(analyze);intelligence.Children.Add(analyze);
@@ -842,7 +844,7 @@ internal static class Program {
   intelligence.Children.Add(new TextBlock{Text="Official online help · opens your browser",Foreground=Brushes.White,Margin=new Thickness(0,10,0,4)});
   foreach(var link in new[]{("Windows performance","https://support.microsoft.com/windows"),("NVIDIA drivers","https://www.nvidia.com/Download/index.aspx"),("AMD drivers","https://www.amd.com/en/support"),("Intel support","https://www.intel.com/content/www/us/en/support.html")}){var help=new Button{Content=link.Item1,Width=200,Margin=new Thickness(0,3,0,3)};Round(help);help.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link.Item2){UseShellExecute=true});}catch{advice.Text="Could not open browser.";}};intelligence.Children.Add(help);}
   intelligence.Children.Add(new TextBlock{Text="Online AI provider integration is not enabled in this build.",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
-  var modules=new StackPanel();var automation=new StackPanel();var recovery=new StackPanel();
+  var modules=new ControlCenterPage();var automation=new ControlCenterPage();var recovery=new ControlCenterPage{AllowColumns=false};
   modules.Children.Add(new TextBlock{Text="Optional visual and monitoring features",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
   Option("visualizer","Music visualizer",modules);Option("resourceMonitor","Resource monitoring",modules);Option("nativeFps","Automatic DirectX FPS capture",modules);
   automation.Children.Add(new TextBlock{Text="Automatic behavior on this PC",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap});
@@ -853,7 +855,7 @@ internal static class Program {
   exportSettings.Click+=(_,_)=>{recoveryStatus.Text=settingsStore.Export(prefs)?"Preferences backed up locally.":"Could not back up preferences.";};
   var openSettings=new Button{Content="Open settings folder",Width=170,Margin=new Thickness(0,4,0,4)};Round(openSettings);recovery.Children.Add(openSettings);
   openSettings.Click+=(_,_)=>{try{var folder=System.IO.Path.GetDirectoryName(prefPath)!;System.IO.Directory.CreateDirectory(folder);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder){UseShellExecute=true});}catch{recoveryStatus.Text="Could not open folder.";}};
-  var generalSection=new StackPanel();generalSection.Children.Add(gameStatus);generalSection.Children.Add(readinessSummary);generalSection.Children.Add(actions);
+  var generalSection=new ControlCenterPage();generalSection.Children.Add(gameStatus);generalSection.Children.Add(readinessSummary);generalSection.Children.Add(actions);
   var installInfo=new TextBlock{Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Text=permanentInstallStatus};generalSection.Children.Add(installInfo);
   var migrateButton=new Button{Content="Install to permanent folder",Width=240,Margin=new Thickness(0,4,0,4)};Round(migrateButton);generalSection.Children.Add(migrateButton);
   migrateButton.Click+=async (_,_)=>{
@@ -1006,7 +1008,7 @@ internal static class Program {
   var clearHistory=new Button{Content="Clear crash history",Width=180,Margin=new Thickness(0,4,0,4)};Round(clearHistory);recovery.Children.Add(clearHistory);clearHistory.Click+=(_,_)=>{if(System.Windows.MessageBox.Show("Clear the local Eclipse crash history? This does not reset your settings.","Clear crash history",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;try{System.IO.File.Delete(crashPath);recoveryStatus.Text="Local crash history cleared.";}catch{recoveryStatus.Text="Could not clear crash history.";}};
   bool recoveryRequested=false;
   app.DispatcherUnhandledException+=(_,e)=>{RecordCrash(e.Exception);if(recoveryRequested||!prefs.TryGetValue("crashRecovery",out bool enabled)||!enabled||Array.Exists(args,a=>a=="--smoke-test"||a=="--recovered"||a=="--update-health"))return;try{var marker=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"last-recovery.txt");if(!SettingsRecoveryStore.TryClaimRestart(marker,DateTime.UtcNow))return;var exe=Environment.ProcessPath;if(exe==null)return;var launch=new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false};launch.ArgumentList.Add("--recovered");launch.ArgumentList.Add(Environment.ProcessId.ToString());launch.ArgumentList.Add("--safe-mode");using var restarted=System.Diagnostics.Process.Start(launch);if(restarted==null)return;recoveryRequested=true;e.Handled=true;app.Shutdown(1);}catch{}};
-  var security=new StackPanel();
+  var security=new ControlCenterPage();
   security.Children.Add(new TextBlock{Text="Windows Security",Foreground=Brushes.White,FontSize=16});
   var firewallStatus=new TextBlock{Text="Firewall status not checked",Foreground=Brushes.Silver,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)};security.Children.Add(firewallStatus);
   var scanSecurity=new Button{Content="Check firewall profiles",Width=180,Margin=new Thickness(0,4,0,4)};Round(scanSecurity);security.Children.Add(scanSecurity);
@@ -1048,7 +1050,7 @@ internal static class Program {
   }
   // Owner administration is exclusively hosted by the authenticated Cloudflare Owner Center.
 
-  var locationPage=new StackPanel();
+  var locationPage=new ControlCenterPage();
   var locationPath=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(prefPath)!,"city.txt");
   string savedCity="";try{savedCity=System.IO.File.ReadAllText(locationPath);}catch{}
   var cityInput=new TextBox{Text=savedCity,Foreground=Brushes.White,Background=new SolidColorBrush(Color.FromRgb(35,35,42)),Margin=new Thickness(0,4,0,4),MaxLength=120};
@@ -1090,7 +1092,7 @@ internal static class Program {
   var settingsBody=new Grid{Background=settingsSurface,Margin=new Thickness(0,2,0,0)};settingsBody.Loaded+=(_,_)=>ApplyDarkScroll(settingsBody);
 settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178)});settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
   var categories=new StackPanel{Margin=new Thickness(0,4,8,4)};
-  var ownerPage=new StackPanel();
+  var ownerPage=new ControlCenterPage{AllowColumns=false};
   var ownerOpenButton=new Button{Content="Manage licenses in Control Center",MinHeight=38};
   var pages=new (string name,StackPanel panel)[]{("General",generalSection),("Appearance",appearance),("Performance",hardware),("Intelligence",intelligence),("Modules",modules),("Automation",automation),("Permissions",compatibility),("Security",security),("Location",locationPage),("Updates",updateSection),("Recovery",recovery),("Owner",ownerPage)};
   int ownerIndex=pages.Length-1,activeSettingsIndex=0;
@@ -1190,7 +1192,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   refreshOwnerVisibility=()=>{OwnerNavigation.Apply(navButtons[ownerIndex],OwnerAccessCurrent(),activeSettingsIndex==ownerIndex,()=>ShowSection(0));updateOwnerEmbedded?.Invoke();};
   refreshOwnerVisibility();
   var detail=new StackPanel{Margin=new Thickness(10,4,10,6)};detail.Children.Add(sectionTitle);detail.Children.Add(pageHost);
-  settingsBody.Children.Add(new ScrollViewer{Content=categories,Height=settingsViewport,Template=settingsScrollTemplate,Background=Brushes.Transparent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
+  var navigationScroll=new ScrollViewer{Content=categories,Height=settingsViewport,Template=settingsScrollTemplate,Background=Brushes.Transparent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};settingsBody.Children.Add(navigationScroll);
   var detailScroll=new ScrollViewer{Content=detail,Height=settingsViewport,Template=settingsScrollTemplate,Background=Brushes.Transparent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Margin=new Thickness(8,0,0,0)};
   Grid.SetColumn(detailScroll,1);settingsBody.Children.Add(detailScroll);detailScrollReset=()=>detailScroll.ScrollToTop();
   var saveFooter=new WrapPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(4,10,8,5)};
@@ -1248,19 +1250,50 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   var centerButton=new Button{Content="Open full Control Center",Width=194,Margin=new Thickness(0,0,0,6)};Round(centerButton);StyleSettingsButton(centerButton);
   var settingsHeader=new DockPanel{Margin=new Thickness(2,0,2,8),LastChildFill=true};
   settingsPage.Children.Remove(settingsLabel);DockPanel.SetDock(centerButton,Dock.Right);settingsHeader.Children.Add(centerButton);settingsHeader.Children.Add(settingsLabel);settingsPage.Children.Insert(0,settingsHeader);
+  var desktopRail=ControlCenterChrome.RailBackdrop();
+  var desktopFooter=ControlCenterChrome.FooterBackdrop();
+  Grid.SetRow(desktopFooter,1);Grid.SetColumnSpan(desktopFooter,2);
+  Panel.SetZIndex(desktopRail,-1);Panel.SetZIndex(desktopFooter,-1);
+  void ApplyControlCenterLayout(bool full){
+   foreach(var entry in pages)if(entry.panel is ControlCenterPage responsive)responsive.DesktopLayout=full;
+   settingsBody.Background=full?ControlCenterChrome.Canvas:settingsSurface;
+   settingsBody.Margin=full?new Thickness(18,0,18,12):new Thickness(0,2,0,0);
+   settingsBody.ColumnDefinitions[0].Width=new GridLength(full?216:178);
+   navigationScroll.Height=detailScroll.Height=full?double.NaN:settingsViewport;
+   navigationScroll.Margin=full?new Thickness(8,6,8,6):new Thickness(0);
+   categories.Margin=full?new Thickness(5,4,5,4):new Thickness(0,4,8,4);
+   detailScroll.Margin=full?new Thickness(16,0,0,0):new Thickness(8,0,0,0);
+   detail.Margin=full?new Thickness(8,5,8,6):new Thickness(10,4,10,6);
+   sectionTitle.FontSize=full?28:22;
+   sectionTitle.Margin=full?new Thickness(0,0,0,18):new Thickness(0,0,0,12);
+   foreach(var button in navButtons){button.Height=full?42:36;button.Margin=full?new Thickness(0,2,0,2):new Thickness(0,1,0,1);}
+   saveFooter.Margin=full?new Thickness(8,17,4,3):new Thickness(4,10,8,5);
+   saveSettingsButton.Height=full?36:30;
+   StyleSettingsButton(saveSettingsButton,full);
+   if(full){settingsBody.Children.Insert(0,desktopRail);settingsBody.Children.Insert(1,desktopFooter);}
+   else{settingsBody.Children.Remove(desktopRail);settingsBody.Children.Remove(desktopFooter);}
+  }
   void OpenControlCenter(){
    if(controlCenter!=null){controlCenter.Activate();UpdateOwnerEmbedded();return;}
    settingsPage.Children.Remove(settingsBody);
-   var center=new Window{Title="Eclipse Control Center",Width=activeSettingsIndex==ownerIndex?1100:960,Height=activeSettingsIndex==ownerIndex?760:680,MinWidth=650,MinHeight=420,Background=settingsSurface,Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen};
+   var workArea=SystemParameters.WorkArea;
+   try{
+    var dpi=VisualTreeHelper.GetDpi(window);
+    var screen=Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(window).Handle).WorkingArea;
+    workArea=new Rect(screen.Left/dpi.DpiScaleX,screen.Top/dpi.DpiScaleY,screen.Width/dpi.DpiScaleX,screen.Height/dpi.DpiScaleY);
+   }catch{}
+   double width=Math.Min(1260,workArea.Width*.94),height=Math.Min(820,workArea.Height*.94);
+   var center=new Window{Title="Eclipse Control Center",Width=width,Height=height,MinWidth=Math.Min(650,width),MinHeight=Math.Min(420,height),Background=ControlCenterChrome.Canvas,Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.Manual,Left=workArea.Left+(workArea.Width-width)/2,Top=workArea.Top+(workArea.Height-height)/2};
+   center.SourceInitialized+=(_,_)=>ControlCenterChrome.ApplyDarkTitleBar(center);
    controlCenter=center;collapseForCenter?.Invoke();
-   settingsBody.ColumnDefinitions[0].Width=new GridLength(170);
-   foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=double.NaN;
-   center.Content=settingsBody;
+   ApplyControlCenterLayout(true);
+   var desktop=ControlCenterChrome.Create(settingsBody,System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString()??"");
+   center.Content=desktop;
    center.Closing+=(_,_)=>{if(ownerEmbedded!=null){ownerEmbedded.Stop();settingsBody.Children.Remove(ownerEmbedded);ownerEmbedded=null;}detailScroll.Visibility=Visibility.Visible;};
    center.Closed+=(_,_)=>{
-    controlCenter=null;UpdateOwnerEmbedded();center.Content=null;
-    settingsBody.ColumnDefinitions[0].Width=new GridLength(178);
-    foreach(var child in settingsBody.Children)if(child is ScrollViewer scroll)scroll.Height=settingsViewport;
+    controlCenter=null;UpdateOwnerEmbedded();desktop.Children.Remove(settingsBody);center.Content=null;
+    Grid.SetRow(settingsBody,0);
+    ApplyControlCenterLayout(false);
     settingsPage.Children.Add(settingsBody);
    };
    center.Show();UpdateOwnerEmbedded();
@@ -1642,6 +1675,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
    foreach(var item in items)panel.Children.Add(item);
    return SettingsCard(panel);
   }
+  Border DesktopWide(Border card){ControlCenterPage.FullWidth(card);return card;}
   Expander Advanced(string label,params UIElement[] items)=>new Expander{Header=new TextBlock{Text=label,FontSize=13,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap},IsExpanded=false,Content=Items(items),Foreground=settingsAccent};
   UIElement[] Unplaced(UIElement[] source)=>System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(source,x=>x is FrameworkElement f&&f.Parent==null));
   UIElement FindText(UIElement[] source,string prefix)=>System.Linq.Enumerable.First(source,x=>x is TextBlock t&&t.Text.StartsWith(prefix,StringComparison.Ordinal));
@@ -1649,7 +1683,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   void AddRemaining(StackPanel page,UIElement[] original,string title){var extra=Unplaced(original);if(extra.Length>0)page.Children.Add(GroupCard(title,null,extra));}
 
   var generalOld=TakePage(generalSection);
-  generalSection.Children.Add(GroupCard("Your Eclipse","Live status and automatic setup.",readinessSummary,gameStatus,actions));
+  generalSection.Children.Add(DesktopWide(GroupCard("Your Eclipse","Live status and automatic setup.",readinessSummary,gameStatus,actions)));
   generalSection.Children.Add(GroupCard("Startup",null,startupToggle,startupStatus,FindText(generalOld,"Startup delay"),delayPicker));
   generalSection.Children.Add(GroupCard("Position & behavior",null,dragOption,snapOption,resetPosition));
   generalSection.Children.Add(GroupCard("Installation",null,installInfo,autoPermanentOption,Advanced("Permanent installation & old copies",Actions(migrateButton,cleanButton))));
@@ -1668,7 +1702,7 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   automation.Children.Add(GroupCard("Current activity",null,stabilityStatus));
   automation.Children.Add(GroupCard("Automatic adjustments","Eclipse reduces background work when the system needs resources.",FindOption(automationOld,"gamingReduction"),FindOption(automationOld,"batterySaver"),FindOption(automationOld,"smartStability")));
 
-  automation.Children.Add(GroupCard("Game profiles","Automatic reduction is enabled by default. Customize the detected game locally.",gamePreferenceStatus,gamePreference,autoGamePreview,shortcutToggle,shortcutStatus));
+  automation.Children.Add(DesktopWide(GroupCard("Game profiles","Automatic reduction is enabled by default. Customize the detected game locally.",gamePreferenceStatus,gamePreference,autoGamePreview,shortcutToggle,shortcutStatus)));
   var intelOld=TakePage(intelligence);
   intelligence.Children.Add(GroupCard("PC analysis","Runs locally. No information is uploaded.",advice,analyze));
   var helpActions=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(System.Linq.Enumerable.OfType<Button>(intelOld),b=>b!=analyze));
@@ -1683,9 +1717,9 @@ settingsBody.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(178
   hardware.Children.Add(GroupCard("Beta diagnostics","Automatic local samples from existing monitoring.",betaSummary,betaPerformanceDelivery,Actions(betaCheckButton,betaCopyButton),Advanced("Measurement details",CopyText("Leave Eclipse running for at least one minute on the desktop and in a detected game. Visit Gaming for optional sensor/FPS evidence. CPU is Eclipse's process usage across available logical processors; RAM is working set. No stress tests. Optional uploads are separately enabled in Recovery."),betaResetButton),betaFeedback));
   hardware.Children.Add(GroupCard("This PC",null,specs,rescan));
   var inventoryContainer=System.Linq.Enumerable.First(perfOld,x=>x is Border b&&ReferenceEquals(b.Child,inventoryPanel));
-  hardware.Children.Add(GroupCard("Component readings",null,Advanced("My PC hardware inventory & live counters",inventoryContainer)));
+  hardware.Children.Add(DesktopWide(GroupCard("Component readings",null,Advanced("My PC hardware inventory & live counters",inventoryContainer))));
   var framePanel=System.Linq.Enumerable.First(perfOld,x=>x is CaptureTelemetryPanel);
-  hardware.Children.Add(GroupCard("Frame capture",null,framePanel));
+  hardware.Children.Add(DesktopWide(GroupCard("Frame capture",null,framePanel)));
   var gpuContainer=System.Linq.Enumerable.First(perfOld,x=>x is Border b&&ReferenceEquals(b.Child,gpuStatus));
   hardware.Children.Add(GroupCard("Optional GPU sensors",null,Advanced("NVIDIA monitoring",gpuContainer,FindOption(perfOld,"liveGpu"),gpuCheck,FindText(perfOld,"GPU refresh interval"),gpuRefresh)));
   hardware.Children.Add(GroupCard("Temperature access",null,Advanced("CPU sensor driver help",temperatureHelp,FindText(perfOld,"Temperature readings use"))));
